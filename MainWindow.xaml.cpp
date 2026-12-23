@@ -61,17 +61,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
         
         LogApp("MainWindow: Checking Startup");
         // Startup check
-        wchar_t runPath[MAX_PATH];
-        GetModuleFileName(NULL, runPath, MAX_PATH);
-        
         HKEY hKey;
         bool isStartup = false;
         if (RegOpenKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-            wchar_t value[MAX_PATH];
-            DWORD value_length = MAX_PATH;
-            if (RegQueryValueEx(hKey, L"WallpaperAnim", NULL, NULL, (LPBYTE)&value, &value_length) == ERROR_SUCCESS) {
-                isStartup = true;
-            }
+            // Only its existence matters, so no buffer that a long path could overflow.
+            isStartup = RegQueryValueEx(hKey, L"WallpaperAnim", NULL, NULL, NULL, NULL) == ERROR_SUCCESS;
             RegCloseKey(hKey);
         }
         TglStartup().IsOn(isStartup);
@@ -102,8 +96,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         CmbPlaylistInterval().SelectedIndex(intervalIdx);
 
         LogApp("MainWindow: Setting language selector");
-        if (config.language == L"en") CmbLanguage().SelectedIndex(1);
-        else CmbLanguage().SelectedIndex(0);
+        CmbLanguage().SelectedIndex(wcscmp(Localization::CurrentLanguage(), L"tr") == 0 ? 0 : 1);
 
         this->AppWindow().Closing({ this, &MainWindow::OnAppWindowClosing });
 
@@ -136,6 +129,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
     winrt::fire_and_forget MainWindow::ShowMinimizeWarningDialog()
     {
         auto lifetime = get_strong();
+        // Only one ContentDialog may be open at a time; a second ShowAsync throws.
+        if (m_minimizeDialogOpen) co_return;
+        m_minimizeDialogOpen = true;
         auto& strings = Localization::Get();
 
         winrt::Microsoft::UI::Xaml::Controls::ContentDialog dialog;
@@ -157,7 +153,12 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         dialog.Content(sp);
 
-        co_await dialog.ShowAsync();
+        try {
+            co_await dialog.ShowAsync();
+        } catch (winrt::hresult_error const&) {
+            // Could not be shown; the window should still hide.
+        }
+        m_minimizeDialogOpen = false;
 
         auto isChecked = cb.IsChecked();
         if (isChecked && isChecked.GetBoolean()) {
@@ -264,7 +265,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
             img.Height(124);
             winrt::Microsoft::UI::Xaml::Controls::Grid::SetRow(img, 0);
 
-            if (!item.thumbPath.empty() && std::filesystem::exists(item.thumbPath)) {
+            std::error_code ec;
+            if (!item.thumbPath.empty() && std::filesystem::exists(item.thumbPath, ec)) {
                 auto bitmap = winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage();
                 bitmap.UriSource(winrt::Windows::Foundation::Uri(L"file:///" + winrt::hstring(item.thumbPath)));
                 img.Source(bitmap);
@@ -388,6 +390,10 @@ namespace winrt::WallpaperAnimWinUI::implementation
             }
 
             config.history.erase(it, config.history.end());
+            // Playlists refer to items by path; a leftover could no longer be removed from the UI.
+            for (auto& pl : config.playlists) {
+                pl.paths.erase(std::remove(pl.paths.begin(), pl.paths.end(), path.c_str()), pl.paths.end());
+            }
             Config::ConfigManager::GetInstance().Save();
             RefreshLibrary();
         }
@@ -424,7 +430,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
             item.name = fileName;
             item.path = filePath;
             item.thumbPath = thumbPath;
-            item.type = 0; // Default type Video
+            std::wstring ext = std::filesystem::path(filePath).extension().wstring();
+            for (auto& c : ext) c = towlower(c);
+            item.type = ext == L".gif" ? 1 : ext == L".hlsl" ? 2 : 0;
             
             // Remove old duplicate
             auto it = std::remove_if(config.history.begin(), config.history.end(), [&](const auto& hi) {
@@ -495,10 +503,14 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 }
 
                 // Start progress checking loop
-                std::thread([this, progress, dispatcher]() {
-                    while (m_isDownloading) {
+                // `finished` belongs to this download alone and is also checked on the UI
+                // thread, so a late update cannot overwrite the final status text.
+                auto finished = std::make_shared<std::atomic<bool>>(false);
+                std::thread([this, progress, finished, dispatcher]() {
+                    while (!*finished) {
                         float pct = progress->load();
-                        dispatcher.TryEnqueue([this, pct]() {
+                        dispatcher.TryEnqueue([this, pct, finished]() {
+                            if (*finished) return;
                             PrgDownload().Value(pct * 100.0f);
                             std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
                             TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().downloading) + winrt::hstring(pctText));
@@ -508,8 +520,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 }).detach();
 
                 // 2. Download the video (0 = auto-detect screen height as the cap)
-                Utils::YouTubeDownloader::DownloadAsync(urlMbs, 0, progress.get(), [this, wTitle, progress, dispatcher](bool dSuccess, const std::wstring& outPath, const std::string& dErrorMsg) {
-                    dispatcher.TryEnqueue([this, dSuccess, outPath, wTitle]() {
+                Utils::YouTubeDownloader::DownloadAsync(urlMbs, 0, progress.get(), [this, wTitle, progress, finished, dispatcher](bool dSuccess, const std::wstring& outPath, const std::string& dErrorMsg) {
+                    dispatcher.TryEnqueue([this, dSuccess, outPath, wTitle, finished]() {
+                        *finished = true;
                         m_isDownloading = false;
                         BtnDownload().IsEnabled(true);
                         PrgDownload().Visibility(Visibility::Collapsed);
@@ -530,6 +543,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
                             item.thumbPath = thumbPath;
                             item.type = 3; // YouTube type
 
+                            // Downloading the same video again replaces its entry.
+                            config.history.erase(
+                                std::remove_if(config.history.begin(), config.history.end(),
+                                    [&](const auto& hi) { return hi.path == outPath; }),
+                                config.history.end());
                             config.history.insert(config.history.begin(), item);
                             Config::ConfigManager::GetInstance().Save();
 
@@ -563,13 +581,15 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::TglStartup_Toggled(IInspectable const&, RoutedEventArgs const&)
     {
-        wchar_t runPath[MAX_PATH];
-        GetModuleFileName(nullptr, runPath, MAX_PATH);
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileName(nullptr, exePath, MAX_PATH);
+        // Quoted: the user name, and so the install path, may contain spaces.
+        const std::wstring runCommand = L"\"" + std::wstring(exePath) + L"\"";
 
         HKEY hKey;
         if (TglStartup().IsOn()) {
             if (RegCreateKeyEx(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, nullptr, REG_OPTION_NON_VOLATILE, KEY_WRITE, nullptr, &hKey, nullptr) == ERROR_SUCCESS) {
-                RegSetValueEx(hKey, L"WallpaperAnim", 0, REG_SZ, (BYTE*)runPath, (lstrlen(runPath) + 1) * sizeof(wchar_t));
+                RegSetValueEx(hKey, L"WallpaperAnim", 0, REG_SZ, (const BYTE*)runCommand.c_str(), (DWORD)((runCommand.size() + 1) * sizeof(wchar_t)));
                 RegCloseKey(hKey);
             }
         } else {
@@ -582,8 +602,13 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::CmbLanguage_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
+        const wchar_t* selected = CmbLanguage().SelectedIndex() == 0 ? L"tr" : L"en";
+        // Also raised when the constructor preselects the current language; storing it then
+        // would turn "follow the system" into a fixed choice.
+        if (wcscmp(selected, Localization::CurrentLanguage()) == 0) return;
+
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
-        config.language = CmbLanguage().SelectedIndex() == 0 ? L"tr" : L"en";
+        config.language = selected;
         Config::ConfigManager::GetInstance().Save();
         LoadLocalization();
     }
@@ -755,11 +780,13 @@ namespace winrt::WallpaperAnimWinUI::implementation
         // 1. Check for updates async
         Utils::UpdateChecker::CheckForUpdateAsync([this, dispatcher](const Utils::UpdateInfo& info) {
             if (!info.hasUpdate) {
-                dispatcher.TryEnqueue([this]() {
+                const bool failed = !info.errorMessage.empty();
+                dispatcher.TryEnqueue([this, failed]() {
                     m_isUpdating = false;
                     BtnUpdate().IsEnabled(true);
                     PrgUpdate().Visibility(Visibility::Collapsed);
-                    TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().appUpToDate));
+                    TxtUpdateStatus().Text(winrt::to_hstring(failed ? Localization::Get().updateCheckFailed
+                                                                 : Localization::Get().appUpToDate));
                 });
                 return;
             }
@@ -768,10 +795,12 @@ namespace winrt::WallpaperAnimWinUI::implementation
             auto progress = std::make_shared<std::atomic<float>>(0.0f);
 
             // Progress loop
-            std::thread([this, progress, dispatcher]() {
-                while (m_isUpdating) {
+            auto finished = std::make_shared<std::atomic<bool>>(false);
+            std::thread([this, progress, finished, dispatcher]() {
+                while (!*finished) {
                     float pct = progress->load();
-                    dispatcher.TryEnqueue([this, pct]() {
+                    dispatcher.TryEnqueue([this, pct, finished]() {
+                        if (*finished) return;
                         PrgUpdate().Value(pct * 100.0f);
                         std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
                         TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().downloading) + winrt::hstring(pctText));
@@ -784,8 +813,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().downloadingUpdate));
             });
 
-            Utils::UpdateChecker::DownloadAndApplyUpdateAsync(info.downloadUrl, progress.get(), [this, progress, dispatcher](bool success, const std::string& errorMsg) {
-                dispatcher.TryEnqueue([this, success]() {
+            Utils::UpdateChecker::DownloadAndApplyUpdateAsync(info.downloadUrl, progress.get(), [this, progress, finished, dispatcher](bool success, const std::string&) {
+                dispatcher.TryEnqueue([this, success, finished]() {
+                    *finished = true;
                     m_isUpdating = false;
                     BtnUpdate().IsEnabled(true);
                     PrgUpdate().Visibility(Visibility::Collapsed);

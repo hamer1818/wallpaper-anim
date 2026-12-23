@@ -1,4 +1,5 @@
 #include "gif_player.h"
+#include <algorithm>
 #include <d3dcompiler.h>
 
 #pragma comment(lib, "d3dcompiler.lib")
@@ -87,6 +88,13 @@ namespace Render {
         ComPtr<IWICBitmapFrameDecode> frame;
         HRESULT hr = m_decoder->GetFrame(frameIndex, &frame);
         if (FAILED(hr)) return false;
+
+        // Every loop starts from an empty canvas; otherwise the last frame of the previous
+        // pass shows through the transparent parts of the first one.
+        if (frameIndex == 0) {
+            std::fill(m_canvas.begin(), m_canvas.end(), (BYTE)0);
+            m_prevDisposal = 0;
+        }
 
         // Dispose previous frame
         if (m_prevDisposal == 2) { // Restore to background
@@ -234,16 +242,20 @@ namespace Render {
         QueryPerformanceCounter(&li);
         LONGLONG currentTime = li.QuadPart;
 
-        if (m_lastFrameTime != 0) {
-            double elapsedSeconds = (double)(currentTime - m_lastFrameTime) / m_timerFreq;
-            if (elapsedSeconds < m_currentFrameDuration) {
-                return false;
-            }
+        if (m_lastFrameTime == 0) {
+            m_lastFrameTime = currentTime; // LoadMedia already uploaded the first frame
+            return true;
         }
+        if (m_frameCount == 1) return false; // a still image never changes
+
+        const LONGLONG duration = (LONGLONG)(m_currentFrameDuration * m_timerFreq);
+        if (currentTime - m_lastFrameTime < duration) return false;
 
         m_currentFrame = (m_currentFrame + 1) % m_frameCount;
         LoadFrame(m_currentFrame);
-        m_lastFrameTime = currentTime;
+        // Keep to the GIF's own timeline, unless we fell behind (pause, slow machine).
+        m_lastFrameTime += duration;
+        if (currentTime - m_lastFrameTime > duration) m_lastFrameTime = currentTime;
         return true;
     }
 

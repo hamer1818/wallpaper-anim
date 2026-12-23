@@ -96,7 +96,10 @@ namespace Config {
                 // Migrate to the current schema version for next save.
                 m_config.configVersion = kCurrentConfigVersion;
             } catch (...) {
-                // Keep default values on parse error
+                // Keep default values on parse error, but keep the file too: the next Save
+                // would otherwise replace the user's library with an empty one.
+                file.close();
+                CopyFileW(m_configPath.c_str(), (m_configPath + L".corrupt").c_str(), FALSE);
             }
         }
     }
@@ -146,9 +149,21 @@ namespace Config {
         }
         j["history"] = historyArray;
 
-        std::ofstream file(m_configPath);
-        if (file.is_open()) {
+        // Write a sibling file and swap it in, so a crash or a full disk mid-write cannot
+        // leave a truncated config behind.
+        const std::wstring tmpPath = m_configPath + L".tmp";
+        {
+            std::ofstream file(tmpPath);
+            if (!file.is_open()) return;
             file << j.dump(4);
+            file.close();
+            if (file.fail()) {
+                DeleteFileW(tmpPath.c_str());
+                return;
+            }
+        }
+        if (!MoveFileExW(tmpPath.c_str(), m_configPath.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            DeleteFileW(tmpPath.c_str());
         }
     }
 }

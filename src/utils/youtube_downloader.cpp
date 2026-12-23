@@ -1,6 +1,7 @@
 #include "youtube_downloader.h"
 #include <windows.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <thread>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -33,20 +34,24 @@ namespace {
         return GetExeDirW() + L"ffmpeg.exe";
     }
 
-    // ANSI (CP_ACP) narrow path, matching what CreateProcessA expects.
-    std::string ToAnsi(const std::wstring& ws) {
-        int len = WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, NULL, 0, NULL, NULL);
-        if (len <= 0) return "";
-        std::string s(len - 1, '\0');
-        WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, &s[0], len, NULL, NULL);
-        return s;
+    std::wstring Utf8ToWide(const std::string& s) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), NULL, 0);
+        std::wstring w(len > 0 ? len : 0, L'\0');
+        if (len > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], len);
+        return w;
     }
 
-    std::string GetYtDlpPathA() {
-        return ToAnsi(GetYtDlpPathW());
+    // The URL as the last command line argument. It is user input: quotes and trailing
+    // backslashes would break out of the quoting, and "--" stops a leading '-' from being
+    // read as an option.
+    std::wstring UrlArg(const std::string& url) {
+        std::wstring w = Utf8ToWide(url);
+        w.erase(std::remove(w.begin(), w.end(), L'"'), w.end());
+        w.erase(w.find_last_not_of(L"\\ \t\r\n") + 1);
+        return L" -- \"" + w + L"\"";
     }
 
-    CmdResult RunCommandHidden(const std::string& cmd, std::function<void(const std::string&)> onLine = nullptr) {
+    CmdResult RunCommandHidden(const std::wstring& cmd, std::function<void(const std::string&)> onLine = nullptr) {
         CmdResult res = { -1, "" };
         SECURITY_ATTRIBUTES sa;
         sa.nLength = sizeof(sa);
@@ -57,7 +62,7 @@ namespace {
         if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return res;
         SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
-        STARTUPINFOA si;
+        STARTUPINFOW si;
         ZeroMemory(&si, sizeof(si));
         si.cb = sizeof(si);
         si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
@@ -68,8 +73,8 @@ namespace {
         PROCESS_INFORMATION pi;
         ZeroMemory(&pi, sizeof(pi));
         
-        std::string mutableCmd = cmd;
-        if (!CreateProcessA(NULL, &mutableCmd[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        std::wstring mutableCmd = cmd;
+        if (!CreateProcessW(NULL, &mutableCmd[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
             CloseHandle(hRead);
             CloseHandle(hWrite);
             return res;
@@ -132,7 +137,7 @@ namespace Utils {
                 return;
             }
 
-            std::string cmd = "\"" + GetYtDlpPathA() + "\" -J --no-playlist \"" + url + "\"";
+            std::wstring cmd = L"\"" + GetYtDlpPathW() + L"\" -J --no-playlist --no-warnings" + UrlArg(url);
             
             CmdResult execRes = RunCommandHidden(cmd);
             if (execRes.exitCode == -1 && execRes.output.empty()) {
@@ -148,11 +153,11 @@ namespace Utils {
                     throw std::runtime_error("yt-dlp returned error code: " + std::to_string(retCode) + "\n" + result);
                 }
 
-                // yt-dlp can sometimes print WARNING messages to stdout before the JSON.
-                // We find the first '{' to ensure we only parse the JSON part.
+                // stderr shares the pipe, so messages may surround the JSON object.
                 size_t jsonStart = result.find('{');
-                if (jsonStart != std::string::npos) {
-                    result = result.substr(jsonStart);
+                size_t jsonEnd = result.rfind('}');
+                if (jsonStart != std::string::npos && jsonEnd != std::string::npos && jsonEnd > jsonStart) {
+                    result = result.substr(jsonStart, jsonEnd - jsonStart + 1);
                 }
 
                 json j = json::parse(result);
@@ -208,17 +213,17 @@ namespace Utils {
 
         std::thread([url, maxHeight, progress, callback]() {
             std::wstring cacheDir = GetCacheDirectory();
-            // Use CP_ACP (not CP_UTF8): the command line is passed to CreateProcessA,
-            // so the path must be in the system ANSI codepage. The cache dir lives
-            // under %LocalAppData%, which contains the (possibly non-ASCII) user name.
-            std::string cacheDirMbs = ToAnsi(cacheDir);
+            // '%' starts a field in yt-dlp's output template, and the user name may hold one.
+            std::wstring outTemplate;
+            for (wchar_t c : cacheDir) outTemplate += (c == L'%') ? L"%%" : std::wstring(1, c);
+            outTemplate += L"\\%(id)s.%(ext)s";
 
             if (GetFileAttributesW(GetYtDlpPathW().c_str()) == INVALID_FILE_ATTRIBUTES) {
                 callback(false, L"", "HATA: yt-dlp.exe bulunamadi!");
                 return;
             }
 
-            std::string ytDlp = GetYtDlpPathA();
+            const std::wstring ytDlp = L"\"" + GetYtDlpPathW() + L"\" --no-playlist";
 
             // Merging separate video+audio streams requires ffmpeg. When it ships next to
             // us we can grab the best H.264 up to the height cap and merge; without it we
@@ -249,9 +254,10 @@ namespace Utils {
                     "22/18";
             }
 
-            std::string ffmpegArg = hasFfmpeg ? (" --ffmpeg-location \"" + ToAnsi(ffmpegW) + "\"") : std::string();
+            std::wstring ffmpegArg = hasFfmpeg ? (L" --ffmpeg-location \"" + ffmpegW + L"\"") : std::wstring();
 
-            std::string cmd = "\"" + ytDlp + "\" -f \"" + fmt + "\" --merge-output-format mp4" + ffmpegArg + " -o \"" + cacheDirMbs + "\\%(id)s.%(ext)s\" --newline \"" + url + "\"";
+            std::wstring cmd = ytDlp + L" -f \"" + Utf8ToWide(fmt) + L"\" --merge-output-format mp4" + ffmpegArg +
+                               L" -o \"" + outTemplate + L"\" --newline" + UrlArg(url);
             
             std::regex progRegex(R"(\[download\]\s+([0-9.]+)%)");
             CmdResult execRes = RunCommandHidden(cmd, [&](const std::string& line) {
@@ -273,20 +279,21 @@ namespace Utils {
             std::string result = execRes.output;
 
             if (retCode == 0) {
-                // To get the final filename, we can parse it from yt-dlp output or just run a quick -O to get filename
-                std::string nameCmd = "\"" + ytDlp + "\" --get-filename --no-warnings -o \"" + cacheDirMbs + "\\%(id)s.mp4\" \"" + url + "\"";
-                CmdResult nameRes = RunCommandHidden(nameCmd);
-                std::string finalPath = nameRes.output;
+                // Ask only for the bare file name (the id is plain ASCII) and put the directory
+                // in front ourselves: yt-dlp prints to a pipe in the ANSI code page, which
+                // mangles a cache path containing a non-ASCII user name.
+                CmdResult nameRes = RunCommandHidden(ytDlp + L" --get-filename --no-warnings -o \"%(id)s.mp4\"" + UrlArg(url));
+                std::string name = nameRes.output;
+                name.erase(name.find_last_not_of(" \n\r\t") + 1);
+                name.erase(0, name.find_last_of('\n') + 1);
 
-                if (!finalPath.empty()) {
-                    finalPath.erase(finalPath.find_last_not_of(" \n\r\t") + 1);
+                std::wstring finalPath = cacheDir + L"\\" + Utf8ToWide(name);
+                if (nameRes.exitCode != 0 || name.empty() ||
+                    GetFileAttributesW(finalPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                    callback(false, L"", "HATA: Indirilen dosya bulunamadi.\nCikti:\n" + nameRes.output);
+                    return;
                 }
-
-                int size_needed = MultiByteToWideChar(CP_UTF8, 0, &finalPath[0], (int)finalPath.size(), NULL, 0);
-                std::wstring wPath(size_needed, 0);
-                MultiByteToWideChar(CP_UTF8, 0, &finalPath[0], (int)finalPath.size(), &wPath[0], size_needed);
-                
-                callback(true, wPath, "");
+                callback(true, finalPath, "");
             } else {
                 callback(false, L"", "HATA: Video indirilirken hata olustu. Hata Kodu: " + std::to_string(retCode) + "\nCikti:\n" + result);
             }

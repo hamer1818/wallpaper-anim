@@ -43,6 +43,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         std::atomic<bool> m_isUpdating{ false };
         std::atomic<bool> m_isDownloading{ false };
+        bool m_minimizeDialogOpen{ false };
         bool m_suppressPlaylistEvents{ false }; // guards programmatic ComboBox updates
     };
 }

@@ -199,6 +199,12 @@ namespace Render {
     }
 
     bool DX11Renderer::RenderFrame() {
+        // Deliberately outside m_mediaMutex: ResizeBuffers may message the window thread,
+        // which could itself be waiting for that mutex in SetMediaPlayer.
+        if (UINT64 size = m_pendingSize.exchange(0)) {
+            Resize((UINT)(size >> 32), (UINT)(size & 0xFFFFFFFF));
+            m_redraw = true;
+        }
         if (!m_context || !m_renderTargetView) return false;
 
         std::lock_guard<std::mutex> lock(m_mediaMutex);
@@ -206,8 +212,16 @@ namespace Render {
 
         // Only do the (relatively expensive) clear + draw when the player actually has a
         // new frame. If UpdateFrame() reports nothing new, the back buffer already holds
-        // the current frame, so we return false and the loop skips Present entirely.
-        if (!m_mediaPlayer->UpdateFrame()) return false;
+        // the current frame, so we return false and the loop skips Present entirely —
+        // unless the output size or fit mode changed, which needs the same frame redrawn.
+        const int fitMode = Config::ConfigManager::GetInstance().GetConfig().fitMode;
+        if (m_mediaPlayer->UpdateFrame()) {
+            m_hasFrame = true;
+        } else if (!m_hasFrame || (!m_redraw && fitMode == m_drawnFitMode)) {
+            return false;
+        }
+        m_redraw = false;
+        m_drawnFitMode = fitMode;
 
         // Ensure the render target is bound. In FLIP_DISCARD swap chains, it can become unbound after Present.
         m_context->OMSetRenderTargets(1, m_renderTargetView.GetAddressOf(), nullptr);
@@ -260,6 +274,11 @@ namespace Render {
         return S_OK;
     }
 
+    void DX11Renderer::RequestResize(UINT width, UINT height) {
+        if (width == 0 || height == 0) return;
+        m_pendingSize.store(((UINT64)width << 32) | height);
+    }
+
     bool DX11Renderer::Resize(UINT width, UINT height) {
         if (!m_swapChain || width == 0 || height == 0) return false;
 
@@ -267,9 +286,9 @@ namespace Render {
         m_renderTargetView.Reset();
 
         HRESULT hr = m_swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-        if (FAILED(hr)) return false;
-
-        if (!CreateRenderTarget()) return false;
+        // Rebind the target even if the resize failed: the old buffers are still usable,
+        // whereas no render target at all would stop the wallpaper for good.
+        if (!CreateRenderTarget() || FAILED(hr)) return false;
 
         D3D11_VIEWPORT vp = {};
         vp.Width = (FLOAT)width;
@@ -289,5 +308,6 @@ namespace Render {
             m_mediaPlayer->Cleanup();
         }
         m_mediaPlayer = std::move(player);
+        m_hasFrame = false;
     }
 }

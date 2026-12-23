@@ -58,8 +58,10 @@ namespace Render {
         UINT32 m_srcStride = 0; // luma row stride of the decoded NV12 buffer (may be padded)
 
         float m_fps = 30.0f;
-        LONGLONG m_lastFrameTime = 0;
+        LONGLONG m_lastFrameTime = 0; // when the shown frame was *due* (0 = none shown yet)
         LONGLONG m_timerFreq = 0;
+        double m_readCost = 0.0;  // smoothed seconds ReadSample needs per frame
+        bool m_mfStarted = false; // balances MFStartup with MFShutdown
 
         // Current frame as NV12 planes (dynamic): full-res luma (R8) + half-res
         // interleaved chroma (R8G8). The YUV->RGB conversion happens in the pixel shader

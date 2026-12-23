@@ -1,4 +1,6 @@
 #include "texture_loader.h"
+// Callers pass UTF-8 paths; without this stb hands them to fopen() as ANSI.
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 

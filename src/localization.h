@@ -13,6 +13,13 @@ namespace Localization {
         return (PRIMARYLANGID(langId) == LANG_TURKISH);
     }
 
+    // The language in effect: the user's choice, or the system's when none was made.
+    inline const wchar_t* CurrentLanguage() {
+        const std::wstring& lang = Config::ConfigManager::GetInstance().GetConfig().language;
+        if (lang.empty()) return IsSystemTurkish() ? L"tr" : L"en";
+        return lang == L"tr" ? L"tr" : L"en";
+    }
+
     struct Strings {
         // Window / Header
         const char* settingsTitle;
@@ -112,6 +119,12 @@ namespace Localization {
         const char* deleteBtn;
         const char* playlistHint;
         const char* allLibraryItem;
+
+        // Tray menu
+        const char* trayPlay;
+        const char* trayPause;
+
+        const char* updateCheckFailed;
     };
 
     inline const Strings& Get() {
@@ -203,6 +216,11 @@ namespace Localization {
             "Sil",
             "Bir liste seçip Kütüphane'de kartların '+' düğmesiyle wallpaper ekleyin.",
             "Tüm Kütüphane",
+
+            "Oynat",
+            "Duraklat",
+
+            "Güncellemeler kontrol edilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.",
         };
 
         static const Strings en = {
@@ -293,16 +311,14 @@ namespace Localization {
             "Delete",
             "Pick a playlist, then use the '+' button on Library cards to add wallpapers.",
             "Whole Library",
+
+            "Play",
+            "Pause",
+
+            "Could not check for updates. Check your internet connection and try again.",
         };
 
-        std::wstring lang = Config::ConfigManager::GetInstance().GetConfig().language;
-        if (lang.empty()) {
-            return IsSystemTurkish() ? tr : en;
-        } else if (lang == L"tr") {
-            return tr;
-        } else {
-            return en;
-        }
+        return wcscmp(CurrentLanguage(), L"tr") == 0 ? tr : en;
     }
 
 } // namespace Localization

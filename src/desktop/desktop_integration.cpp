@@ -36,6 +36,26 @@ namespace DesktopIntegration {
         return TRUE;
     }
 
+    // Place the child so its client origin lands on the *virtual-desktop* origin, which
+    // is what DX11Renderer's per-monitor viewports are measured against. As a child,
+    // (0,0) is the parent's client top-left — and depending on the Windows build that
+    // parent (WorkerW/Progman) sits at either the primary or the virtual origin. Offset
+    // by the parent's screen rect so we're correct either way. For single-monitor and
+    // right/below layouts (virtual origin == primary == 0,0) this is exactly (0,0).
+    static void PlaceOnVirtualDesktop(HWND hwnd, HWND parent, HWND insertAfter, UINT flags) {
+        RECT parentRc = {};
+        GetWindowRect(parent, &parentRc);
+        SetWindowPos(hwnd, insertAfter,
+                     GetSystemMetrics(SM_XVIRTUALSCREEN) - parentRc.left,
+                     GetSystemMetrics(SM_YVIRTUALSCREEN) - parentRc.top,
+                     GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN),
+                     SWP_NOACTIVATE | flags);
+    }
+
+    void FitToVirtualDesktop(HWND hwnd) {
+        PlaceOnVirtualDesktop(hwnd, GetAncestor(hwnd, GA_PARENT), nullptr, SWP_NOZORDER);
+    }
+
     bool SetupWallpaperWindow(HWND hwnd) {
         g_workerW = nullptr;
 
@@ -81,39 +101,16 @@ namespace DesktopIntegration {
         style |= WS_CHILD;
         SetWindowLongPtr(hwnd, GWL_STYLE, style);
 
-        int screenWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        int screenHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-
-        // Place the child so its client origin lands on the *virtual-desktop* origin, which
-        // is what DX11Renderer's per-monitor viewports are measured against. As a child,
-        // (0,0) is the parent's client top-left — and depending on the Windows build that
-        // parent (WorkerW/Progman) sits at either the primary or the virtual origin. Offset
-        // by the parent's screen rect so we're correct either way. For single-monitor and
-        // right/below layouts (virtual origin == primary == 0,0) this is exactly (0,0).
-        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        RECT parentRc = {};
-        GetWindowRect(target, &parentRc);
-        int posX = vx - parentRc.left;
-        int posY = vy - parentRc.top;
-
         if (g_workerW) {
             // Windows 10: child of the empty WorkerW behind the icons — just fill it.
-            SetWindowPos(hwnd, HWND_BOTTOM, posX, posY, screenWidth, screenHeight,
-                         SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            PlaceOnVirtualDesktop(hwnd, target, HWND_BOTTOM, SWP_SHOWWINDOW);
         } else {
             // Windows 11 fallback: parented to Progman, which itself paints the wallpaper.
             // We must sit right behind the icon view (SHELLDLL_DefView), NOT at the very
             // bottom, or Progman's own wallpaper layer covers us.
             HWND defView = FindWindowEx(progman, nullptr, L"SHELLDLL_DefView", nullptr);
             DiagLog("Progman fallback: defView=" + std::to_string((uintptr_t)defView));
-            if (defView) {
-                SetWindowPos(hwnd, defView, posX, posY, screenWidth, screenHeight,
-                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            } else {
-                SetWindowPos(hwnd, HWND_BOTTOM, posX, posY, screenWidth, screenHeight,
-                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
+            PlaceOnVirtualDesktop(hwnd, target, defView ? defView : HWND_BOTTOM, SWP_SHOWWINDOW);
         }
         ShowWindow(hwnd, SW_SHOWNA);
 

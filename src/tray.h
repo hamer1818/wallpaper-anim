@@ -21,6 +21,8 @@ namespace SystemTray {
 
         void HandleTrayMessage(LPARAM lParam);
         void ShowContextMenu();
+        // Tells the menu whether to offer "Play" or "Pause".
+        void SetPaused(bool paused) { m_isPaused = paused; }
 
     private:
         HWND m_hwnd;
