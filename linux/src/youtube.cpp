@@ -77,9 +77,9 @@ void YoutubeDownloader::Start(const QString& url, int maxHeight)
             return;
         }
 
-        const QStringList parts = output.split(QLatin1Char('|'));
-        m_videoId = parts.value(0).trimmed();
-        m_title = parts.value(1).trimmed();
+        // Only the first '|' is ours: titles are free to contain more of them.
+        m_videoId = output.section(QLatin1Char('|'), 0, 0).trimmed();
+        m_title = output.section(QLatin1Char('|'), 1).section(QLatin1Char('\n'), 0, 0).trimmed();
         if (m_videoId.isEmpty()) {
             Q_EMIT failed(QStringLiteral("Could not read video id"));
             return;
@@ -89,12 +89,14 @@ void YoutubeDownloader::Start(const QString& url, int maxHeight)
         startDownload();
     });
 
+    connect(m_process, &QProcess::errorOccurred, this, &YoutubeDownloader::handleStartFailure);
+
     Q_EMIT progress(0, QStringLiteral("info"));
     m_process->start(ytDlp, {QStringLiteral("--no-warnings"),
                              QStringLiteral("--skip-download"),
                              QStringLiteral("--no-playlist"),
                              QStringLiteral("--print"), QStringLiteral("%(id)s|%(title)s"),
-                             m_url});
+                             QStringLiteral("--"), m_url});
 }
 
 void YoutubeDownloader::startDownload()
@@ -106,6 +108,7 @@ void YoutubeDownloader::startDownload()
     const QString format =
         QStringLiteral("bv*[height<=%1]+ba/b[height<=%1]/bv*+ba/b").arg(m_maxHeight);
 
+    m_errorOutput.clear();
     m_process = new QProcess(this);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
 
@@ -118,11 +121,14 @@ void YoutubeDownloader::startDownload()
             const auto match = percentPattern.match(line);
             if (match.hasMatch()) {
                 Q_EMIT progress(static_cast<int>(match.captured(1).toDouble()), line.trimmed());
+            } else if (line.startsWith(QStringLiteral("ERROR:"))) {
+                m_errorOutput += line.trimmed() + QLatin1Char('\n');
             }
         }
     });
 
     connect(m_process, &QProcess::finished, this, &YoutubeDownloader::handleDownloadFinished);
+    connect(m_process, &QProcess::errorOccurred, this, &YoutubeDownloader::handleStartFailure);
 
     m_process->start(ytDlp, {QStringLiteral("--no-warnings"),
                              QStringLiteral("--no-playlist"),
@@ -131,19 +137,31 @@ void YoutubeDownloader::startDownload()
                              QStringLiteral("-f"), format,
                              QStringLiteral("--merge-output-format"), QStringLiteral("mp4"),
                              QStringLiteral("-o"), outputTemplate,
-                             m_url});
+                             QStringLiteral("--"), m_url});
+}
+
+// A process that never started emits no finished(), so without this the UI would wait on
+// it for ever. Every other error is followed by finished() and is handled there.
+void YoutubeDownloader::handleStartFailure(QProcess::ProcessError error)
+{
+    if (error != QProcess::FailedToStart || !m_process) return;
+    const QString message = m_process->errorString();
+    m_probing = false;
+    m_process->deleteLater();
+    m_process = nullptr;
+    Q_EMIT failed(message);
 }
 
 void YoutubeDownloader::handleDownloadFinished(int exitCode, QProcess::ExitStatus status)
 {
-    const QString output = m_process ? QString::fromUtf8(m_process->readAllStandardOutput()) : QString();
     if (m_process) {
         m_process->deleteLater();
         m_process = nullptr;
     }
 
     if (status != QProcess::NormalExit || exitCode != 0) {
-        Q_EMIT failed(output.trimmed().isEmpty() ? QStringLiteral("yt-dlp failed") : output.trimmed());
+        const QString errors = m_errorOutput.trimmed();
+        Q_EMIT failed(errors.isEmpty() ? QStringLiteral("yt-dlp failed") : errors);
         return;
     }
 

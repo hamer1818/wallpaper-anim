@@ -38,7 +38,9 @@ WallpaperItem {
         return 0;
     }
 
-    readonly property url mediaUrl: mediaPath.length > 0 ? "file://" + encodeURI(mediaPath) : ""
+    // encodeURI() leaves '#' and '?' alone, and either would cut the file name short.
+    readonly property url mediaUrl: mediaPath.length > 0
+        ? "file://" + encodeURI(mediaPath).replace(/#/g, "%23").replace(/\?/g, "%3F") : ""
 
     function syncFromConfiguration() {
         const path = root.configuration.MediaPath ? root.configuration.MediaPath : "";

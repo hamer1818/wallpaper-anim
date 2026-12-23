@@ -25,6 +25,11 @@ public:
 
     void Start(bool showSettingsWindow);
 
+    // Ends the process. Not QCoreApplication::quit(): that asks every window to close
+    // first, and the settings window answers a close by hiding itself to the tray, which
+    // cancels the quit.
+    void Quit();
+
     // Applies a wallpaper, adds it to the library and persists the config.
     bool ApplyWallpaper(const QString& path, QString* errorOut = nullptr);
     void NextWallpaper();
@@ -66,7 +71,8 @@ private:
     void updateTrayState();
     void destroySurfaces();
     void applyPauseState();
-    void addToHistory(const QString& path, const QString& displayName, int type);
+    bool applyWallpaper(const QString& path, bool moveToFront, QString* errorOut);
+    void addToHistory(const QString& path, const QString& displayName, int type, bool moveToFront);
     QStringList rotationCandidates() const;
     void reassertPlasmaWallpaper();
 

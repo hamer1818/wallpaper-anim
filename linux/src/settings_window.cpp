@@ -197,8 +197,13 @@ void SettingsWindow::onApplySelected()
 
 void SettingsWindow::onRemoveSelected()
 {
-    const QString path = selectedLibraryPath();
-    if (path.isEmpty()) return;
+    // The list allows multi-selection, so act on all of it, not just the current item.
+    QStringList paths;
+    if (m_library) {
+        const QList<QListWidgetItem*> selected = m_library->selectedItems();
+        for (const QListWidgetItem* item : selected) paths << item->data(Qt::UserRole).toString();
+    }
+    if (paths.isEmpty()) return;
 
     const auto& strings = Localization::Get();
     if (QMessageBox::question(this, tr8(strings.removeConfirmTitle), tr8(strings.removeConfirmBody))
@@ -208,26 +213,28 @@ void SettingsWindow::onRemoveSelected()
 
     auto& manager = Config::ConfigManager::GetInstance();
     auto& cfg = manager.GetConfig();
-    const std::string utf8Path = path.toStdString();
-
-    auto entry = std::find_if(cfg.history.begin(), cfg.history.end(),
-                              [&](const Config::WallpaperHistoryItem& item) { return item.path == utf8Path; });
-    if (entry == cfg.history.end()) return;
-
-    // The thumbnail is ours, so it always goes. The media file only goes when the app
-    // downloaded it: a user's own file is never deleted.
-    if (!entry->thumbPath.empty()) QFile::remove(QString::fromStdString(entry->thumbPath));
     const QString downloadsDir = QString::fromStdString(Config::DownloadsDir());
-    if (path.startsWith(downloadsDir + QLatin1Char('/'))) QFile::remove(path);
 
-    cfg.history.erase(entry);
+    for (const QString& path : std::as_const(paths)) {
+        const std::string utf8Path = path.toStdString();
+        auto entry = std::find_if(cfg.history.begin(), cfg.history.end(),
+                                  [&](const Config::WallpaperHistoryItem& item) { return item.path == utf8Path; });
+        if (entry == cfg.history.end()) continue;
 
-    for (auto& playlist : cfg.playlists) {
-        playlist.paths.erase(std::remove(playlist.paths.begin(), playlist.paths.end(), utf8Path),
-                             playlist.paths.end());
+        // The thumbnail is ours, so it always goes. The media file only goes when the app
+        // downloaded it: a user's own file is never deleted.
+        if (!entry->thumbPath.empty()) QFile::remove(QString::fromStdString(entry->thumbPath));
+        if (path.startsWith(downloadsDir + QLatin1Char('/'))) QFile::remove(path);
+
+        cfg.history.erase(entry);
+
+        for (auto& playlist : cfg.playlists) {
+            playlist.paths.erase(std::remove(playlist.paths.begin(), playlist.paths.end(), utf8Path),
+                                 playlist.paths.end());
+        }
+
+        if (cfg.lastVideoPath == utf8Path) cfg.lastVideoPath.clear();
     }
-
-    if (cfg.lastVideoPath == utf8Path) cfg.lastVideoPath.clear();
     manager.Save();
 
     RefreshLibrary();
@@ -892,7 +899,7 @@ QWidget* SettingsWindow::buildAboutTab()
     layout->addWidget(new QLabel(QStringLiteral("%1: %2")
                                      .arg(tr8(strings.versionLabel), QStringLiteral(APP_VERSION_STRING))));
 
-    auto* link = new QLabel(QStringLiteral("<a href=\"https://github.com/hamzaturhan/WallpaperAnim\">%1</a>")
+    auto* link = new QLabel(QStringLiteral("<a href=\"https://github.com/hamer1818/wallpaper-anim\">%1</a>")
                                 .arg(tr8(strings.projectPage)));
     link->setOpenExternalLinks(true);
     layout->addWidget(link);

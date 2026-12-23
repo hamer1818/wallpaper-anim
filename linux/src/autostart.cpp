@@ -15,6 +15,19 @@ namespace Autostart {
             const QString base = QStandardPaths::writableLocation(QStandardPaths::ConfigLocation);
             return base + QStringLiteral("/autostart/wallpaperanim.desktop");
         }
+
+        // Quotes a path for a desktop entry's Exec key, where an unquoted space ends the
+        // argument and '%' starts a field code. The backslashes are doubled because the
+        // value is unescaped once as a string before the quoting rules apply.
+        QString execQuote(QString path)
+        {
+            path.replace(QLatin1Char('\\'), QStringLiteral("\\\\\\\\"));
+            path.replace(QLatin1Char('"'), QStringLiteral("\\\\\""));
+            path.replace(QLatin1Char('`'), QStringLiteral("\\\\`"));
+            path.replace(QLatin1Char('$'), QStringLiteral("\\\\$"));
+            path.replace(QLatin1Char('%'), QStringLiteral("%%"));
+            return QLatin1Char('"') + path + QLatin1Char('"');
+        }
     }
 
     bool IsEnabled() { return QFileInfo::exists(entryPath()); }
@@ -48,7 +61,7 @@ namespace Autostart {
             << "Type=Application\n"
             << "Name=WallpaperAnim\n"
             << "Comment=Animated wallpaper engine\n"
-            << "Exec=" << QCoreApplication::applicationFilePath() << " --background\n"
+            << "Exec=" << execQuote(QCoreApplication::applicationFilePath()) << " --background\n"
             << "Icon=wallpaperanim\n"
             << "Terminal=false\n"
             << "X-GNOME-Autostart-enabled=true\n";

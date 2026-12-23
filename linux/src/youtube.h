@@ -32,11 +32,13 @@ Q_SIGNALS:
 private:
     void startDownload();
     void handleDownloadFinished(int exitCode, QProcess::ExitStatus status);
+    void handleStartFailure(QProcess::ProcessError error);
 
     QProcess* m_process = nullptr;
     QString m_url;
     QString m_videoId;
     QString m_title;
+    QString m_errorOutput; // yt-dlp's "ERROR:" lines from the current download
     int m_maxHeight = 1080;
     bool m_probing = false;
 };
