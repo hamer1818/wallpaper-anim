@@ -42,7 +42,7 @@ function Click($id,$button="left") { $e=Find $id; if(!$e){Write-Host "NOT FOUND 
   if($button -eq "left"){[W]::mouse_event(2,0,0,0,0);[W]::mouse_event(4,0,0,0,0)}else{[W]::mouse_event(8,0,0,0,0);[W]::mouse_event(16,0,0,0,0)}
   Start-Sleep -Milliseconds 500 }
 function Start-App { $script:p=Start-Process "$repo\x64\Release\WallpaperAnimWinUI.exe" -PassThru
-  for($i=0;$i -lt 40;$i++){ Start-Sleep -Milliseconds 500; if($script:p.HasExited){Write-Host "EXITED $($script:p.ExitCode)";return}; $script:h=[W]::FindWindow("WinUIDesktopWin32WindowClass",$null); if($script:h -ne 0){break} }
+  for($i=0;$i -lt 40;$i++){ Start-Sleep -Milliseconds 500; if($script:p.HasExited){Write-Host "EXITED $($script:p.ExitCode)";return}; $script:h=[W]::FindWindow("WinUIDesktopWin32WindowClass",[NullString]::Value); if($script:h -ne 0){break} }
   Write-Host "window '$($script:h)'"; Start-Sleep 3; [W]::SetForegroundWindow($script:h)|Out-Null }
 function Active { (Get-Content "$dir\config.json" -Raw | ConvertFrom-Json) }
 $scr=[Windows.Forms.Screen]::PrimaryScreen.Bounds; Write-Host "screen $scr"
