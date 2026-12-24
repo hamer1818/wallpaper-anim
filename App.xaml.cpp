@@ -418,6 +418,12 @@ namespace winrt::WallpaperAnimWinUI::implementation
             return 0;
         }
 
+        case WM_APP_UPDATE_AVAILABLE: {
+            auto& strings = Localization::Get();
+            m_trayIcon.ShowNotification(strings.updateAvailable, strings.updateTrayHint);
+            return 0;
+        }
+
         case WM_DISPLAYCHANGE: {
             // Resolution / monitor layout changed: resize the window and swap chain to
             // the new virtual-desktop size so the wallpaper keeps filling every monitor.

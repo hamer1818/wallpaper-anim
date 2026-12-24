@@ -40,6 +40,7 @@ namespace SystemTray {
             ShowContextMenu();
             break;
         case WM_LBUTTONDBLCLK:
+        case NIN_BALLOONUSERCLICK:
             SendMessage(m_hwnd, WM_COMMAND, ID_TRAY_SETTINGS, 0);
             break;
         }
@@ -52,6 +53,16 @@ namespace SystemTray {
         MultiByteToWideChar(CP_UTF8, 0, utf8Str, -1, &wstrTo[0], size_needed);
         wstrTo.pop_back(); // remove null terminator
         return wstrTo;
+    }
+
+    void TrayIcon::ShowNotification(const char* titleUtf8, const char* textUtf8) {
+        if (!m_hwnd) return;
+        NOTIFYICONDATA nid = m_nid; // same icon, but only the balloon fields are applied
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_INFO;
+        wcsncpy_s(nid.szInfoTitle, Utf8ToWide(titleUtf8).c_str(), _TRUNCATE);
+        wcsncpy_s(nid.szInfo, Utf8ToWide(textUtf8).c_str(), _TRUNCATE);
+        Shell_NotifyIcon(NIM_MODIFY, &nid);
     }
 
     void TrayIcon::ShowContextMenu() {

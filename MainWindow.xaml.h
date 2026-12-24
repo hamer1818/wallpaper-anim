@@ -4,11 +4,13 @@
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Microsoft.UI.Windowing.h>
+#include <winrt/Microsoft.UI.Dispatching.h>
 #include <string>
 #include <atomic>
 #include <memory>
 #include <vector>
 #include "src/utils/youtube_downloader.h"
+#include "src/utils/update_checker.h"
 
 namespace winrt::WallpaperAnimWinUI::implementation
 {
@@ -35,6 +37,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
         void BtnDeletePlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BtnTogglePlaylistItem_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BtnUpdate_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void BtnUpdateDetails_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void TglAutoUpdate_Toggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnAppWindowClosing(winrt::Microsoft::UI::Windowing::AppWindow const& sender, winrt::Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args);
         winrt::fire_and_forget ShowMinimizeWarningDialog();
 
@@ -58,7 +62,19 @@ namespace winrt::WallpaperAnimWinUI::implementation
         void EndDownloads(winrt::hstring const& status);
         std::shared_ptr<DownloadJob> m_downloadJob;
 
-        std::atomic<bool> m_isUpdating{ false };
+        // Updates: a check only ever reports; InstallUpdate runs solely from the dialog.
+        void AutoCheckForUpdate();
+        void StartUpdateCheck(bool manual);
+        void OnUpdateCheckFinished(const Utils::UpdateInfo& info, bool manual);
+        winrt::fire_and_forget ShowUpdateDialog();
+        void InstallUpdate();
+        void SetUpdateStatus(winrt::hstring const& text);
+        void ShowUpdateBar(bool closable);
+        void HideUpdateBar();
+
+        std::atomic<bool> m_isUpdating{ false }; // checking or installing
+        Utils::UpdateInfo m_availableUpdate;     // UI thread only
+        winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_updateTimer{ nullptr };
         std::atomic<bool> m_isDownloading{ false };
         bool m_minimizeDialogOpen{ false };
         bool m_suppressPlaylistEvents{ false }; // guards programmatic ComboBox updates

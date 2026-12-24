@@ -55,9 +55,21 @@
 
         <!-- Content Area -->
         <Grid Grid.Column="1" Padding="24">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Update notice, above whichever tab is open. Collapsed (not just closed) while
+                 idle so its margin takes no space. -->
+            <InfoBar x:Name="BarUpdate" Grid.Row="0" Visibility="Collapsed" IsOpen="False" Severity="Informational" RequestedTheme="Dark" Margin="0,0,0,16">
+                <InfoBar.ActionButton>
+                    <Button x:Name="BtnUpdateDetails" Content="Ayrıntılar" Click="BtnUpdateDetails_Click"/>
+                </InfoBar.ActionButton>
+            </InfoBar>
             
             <!-- Tab 1: Kütüphane -->
-            <Grid x:Name="GridLibrary" Visibility="Visible">
+            <Grid x:Name="GridLibrary" Grid.Row="1" Visibility="Visible">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -73,7 +85,7 @@
             </Grid>
 
             <!-- Tab 2: Duvar Kağıdı Ekle -->
-            <Grid x:Name="GridAdd" Visibility="Collapsed">
+            <Grid x:Name="GridAdd" Grid.Row="1" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -105,7 +117,7 @@
             </Grid>
 
             <!-- Tab 3: Ayarlar -->
-            <Grid x:Name="GridSettings" Visibility="Collapsed">
+            <Grid x:Name="GridSettings" Grid.Row="1" Visibility="Collapsed">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -187,7 +199,9 @@
                                 <TextBlock x:Name="TxtUpdateHeader" Text="Uygulama Güncellemesi" FontSize="16" FontWeight="SemiBold" Foreground="White"/>
                                 <Button x:Name="BtnUpdate" Content="Güncellemeleri Kontrol Et" Click="BtnUpdate_Click" Background="#0078D4" Foreground="White"/>
                                 <ProgressBar x:Name="PrgUpdate" Visibility="Collapsed" Minimum="0" Maximum="100" Value="0"/>
-                                <TextBlock x:Name="TxtUpdateStatus" Visibility="Collapsed" Foreground="#AAAAAA"/>
+                                <TextBlock x:Name="TxtUpdateStatus" Visibility="Collapsed" Foreground="#AAAAAA" TextWrapping="Wrap"/>
+                                <ToggleSwitch x:Name="TglAutoUpdate" Header="Yeni Sürümleri Otomatik Kontrol Et" Toggled="TglAutoUpdate_Toggled" Foreground="White"/>
+                                <TextBlock x:Name="TxtTglAutoUpdateDesc" Text="Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez." FontSize="12" Foreground="#AAAAAA" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

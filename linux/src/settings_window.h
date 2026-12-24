@@ -28,6 +28,9 @@ public:
     void RefreshPlaylists();
     void RefreshPlasmaStatus();
 
+    // Asks whether to install the update the updater has found, and acts on the answer.
+    void PromptUpdate();
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -54,6 +57,8 @@ private:
     QWidget* buildPlaylistTab();
     QWidget* buildSettingsTab();
     QWidget* buildAboutTab();
+    QWidget* buildUpdateGroup();
+    void refreshUpdateUi();
 
     void loadSettingsIntoUi();
     void connectSettingSignals();
@@ -98,6 +103,13 @@ private:
     QLabel* m_plasmaStatus = nullptr;
     QPushButton* m_plasmaActivate = nullptr;
     QPushButton* m_plasmaRestore = nullptr;
+
+    // Updates
+    QPushButton* m_updateCheck = nullptr;
+    QPushButton* m_updateInstall = nullptr;
+    QProgressBar* m_updateProgress = nullptr;
+    QLabel* m_updateStatus = nullptr;
+    QCheckBox* m_updateAuto = nullptr;
 
     bool m_loading = false;
 };

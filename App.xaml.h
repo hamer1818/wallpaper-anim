@@ -11,6 +11,9 @@
 // Posted by the render thread when the playlist interval elapses; the handler advances
 // to the next library item on the window's own thread (same path as UI-driven loads).
 #define WM_APP_PLAYLIST_NEXT (WM_APP + 2)
+// Posted by the settings UI when the daily check finds an update while its window is
+// hidden; the handler shows a tray notification.
+#define WM_APP_UPDATE_AVAILABLE (WM_APP + 3)
 
 namespace winrt::WallpaperAnimWinUI::implementation
 {

@@ -25,7 +25,13 @@ versions the package was compiled against with the ones on this machine and stop
 explanation rather than leaving you with an app that installs cleanly and never starts —
 `--force` overrides, `--tag v1.6.0` pins a version, `--dry-run` shows what it would do.
 
-Every run is appended to `~/wallpaperanim-install.log`, and a failure prints that path
+**From inside the app.** The app looks for a new release once a day and shows a tray
+notification; *About → Updates* has the same check on demand, and the switch that turns
+the daily one off. Nothing is downloaded until you confirm. It then verifies the package
+(SHA-256), makes the same library comparison, installs it with `pkexec pacman -U` — so a
+polkit agent has to be running for the password prompt — and restarts.
+
+Every run of the script is appended to `~/wallpaperanim-install.log`, and a failure prints that path
 plus the command that collects a full diagnostic report — so a `curl | bash` that goes
 wrong leaves two files to send back rather than a screenshot of a terminal.
 
@@ -237,4 +243,5 @@ cap *Max FPS*. Check `mpv <file>` plays the same file smoothly first.
 - The Plasma backend has no GLSL shader support (Qt 6 cannot compile GLSL at runtime
   from QML).
 - *Center* fit mode falls back to letterboxing on the Plasma backend.
-- The Windows in-app updater is not part of the Linux build; use your package manager.
+- In-app updates only install over the pacman package. A source or `~/.local` build is
+  told about new versions but sent to the release page.

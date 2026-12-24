@@ -134,6 +134,17 @@ namespace Localization {
         const char* stopBtn;
         const char* stoppingDownloads;
         const char* videosDownloaded;   // suffix; "<ok> / <total>" is prepended
+
+        // Updates
+        const char* updateInstallDesc;
+        const char* updateInstallBtn;
+        const char* updateSkipBtn;
+        const char* updateLaterBtn;
+        const char* updateReleaseNotes;
+        const char* updateDetailsBtn;
+        const char* updateTrayHint;
+        const char* autoUpdateLabel;
+        const char* autoUpdateDesc;
     };
 
     inline const Strings& Get() {
@@ -238,6 +249,16 @@ namespace Localization {
             "Durdur",
             "Bu video bitince durdurulacak...",
             " video indirildi.",
+
+            "Güncelleme indirilip doğrulanacak, ardından uygulama yeniden başlatılacak.",
+            "İndir ve Kur",
+            "Bu Sürümü Atla",
+            "Daha Sonra",
+            "Sürüm notları",
+            "Ayrıntılar",
+            "Ayrıntılar için tıklayın.",
+            "Yeni Sürümleri Otomatik Kontrol Et",
+            "Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez.",
         };
 
         static const Strings en = {
@@ -341,6 +362,16 @@ namespace Localization {
             "Stop",
             "Stopping after this video...",
             " videos downloaded.",
+
+            "The update will be downloaded and verified, then the app will restart.",
+            "Download and Install",
+            "Skip This Version",
+            "Later",
+            "Release notes",
+            "Details",
+            "Click for details.",
+            "Check for New Versions Automatically",
+            "Looks at GitHub once a day and tells you when there is a new version. Nothing is downloaded until you confirm.",
         };
 
         return wcscmp(CurrentLanguage(), L"tr") == 0 ? tr : en;

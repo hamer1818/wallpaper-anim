@@ -11,6 +11,7 @@ class QTimer;
 class QScreen;
 class WallpaperWindow;
 class SettingsWindow;
+class Updater;
 
 // Linux counterpart of App.xaml.cpp: owns the wallpaper surfaces, the tray icon,
 // auto-rotation and the auto-pause policy, and keeps the settings UI in sync.
@@ -53,6 +54,12 @@ public:
     bool LayerShellAvailable() const;
 
     void ShowSettings();
+
+    Updater* GetUpdater() const { return m_updater; }
+    // User-requested check: always answers, even for a skipped version.
+    void CheckForUpdates();
+    // Set once an update was installed; main() then relaunches the new binary.
+    bool RestartRequested() const { return m_restartRequested; }
     QString CurrentWallpaper() const;
 
 Q_SIGNALS:
@@ -65,6 +72,7 @@ private Q_SLOTS:
     void onRotationTimeout();
     void onMonitorTick();
     void onMediaFailed(const QString& message);
+    void onUpdateFound();
 
 private:
     void setupTray();
@@ -75,6 +83,9 @@ private:
     void addToHistory(const QString& path, const QString& displayName, int type, bool moveToFront);
     QStringList rotationCandidates() const;
     void reassertPlasmaWallpaper();
+    void setupUpdater();
+    void autoCheckForUpdates();
+    void showUpdatePrompt();
 
     static App* s_instance;
 
@@ -86,9 +97,16 @@ private:
     QAction* m_nextAction = nullptr;
     QAction* m_settingsAction = nullptr;
     QAction* m_quitAction = nullptr;
+    QAction* m_updateAction = nullptr; // hidden until there is an update
 
     QTimer* m_rotationTimer = nullptr;
     QTimer* m_monitorTimer = nullptr;
+    QTimer* m_updateTimer = nullptr;
+
+    Updater* m_updater = nullptr;
+    bool m_manualUpdateCheck = false;
+    bool m_updateNoticeShown = false; // the last tray balloon was the update one
+    bool m_restartRequested = false;
 
     bool m_userPaused = false;
     bool m_autoPaused = false;

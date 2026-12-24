@@ -469,7 +469,7 @@ namespace Utils {
 
     void UpdateChecker::CheckForUpdateAsync(std::function<void(const UpdateInfo&)> callback) {
         std::thread([callback]() {
-            UpdateInfo info = {false, "", "", "", ""};
+            UpdateInfo info;
             
             std::string response = PerformHttpRequest(L"https://api.github.com/repos/hamer1818/wallpaper-anim/releases/latest");
             if (response.empty()) {
@@ -516,9 +516,9 @@ namespace Utils {
                        (remoteMajor == APP_VERSION_MAJOR && remoteMinor > APP_VERSION_MINOR) ||
                        (remoteMajor == APP_VERSION_MAJOR && remoteMinor == APP_VERSION_MINOR && remotePatch > APP_VERSION_PATCH)) {
                         
-                        // Without a package there is nothing to install.
+                        // A release without a ZIP has no Windows build (yet), e.g. when the
+                        // Linux package was published first. Not an error, just no update.
                         info.hasUpdate = !zipDownloadUrl.empty();
-                        if (!info.hasUpdate) info.errorMessage = "Surum paketi (ZIP) bulunamadi: " + tag_name;
                         info.version = tag_name;
                         info.releaseUrl = html_url;
                         info.downloadUrl = zipDownloadUrl;
