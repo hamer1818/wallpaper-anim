@@ -102,7 +102,7 @@ namespace Localization {
         const char* mediaLoadFailedTitle;
         const char* mediaLoadFailed;
 
-        // Fit mode (label only; ComboBox items are set in XAML)
+        // Fit mode
         const char* fitModeLabel;
 
         // Playlist / auto-rotation
@@ -145,6 +145,55 @@ namespace Localization {
         const char* updateTrayHint;
         const char* autoUpdateLabel;
         const char* autoUpdateDesc;
+
+        // Library cards
+        const char* libraryHint;
+        const char* libraryEmptyTitle;
+        const char* inUse;
+        const char* fileMissing;
+        const char* typeShader;
+        const char* moreOptions;
+        const char* applyBtn;
+        const char* removeConfirmTitle;
+        const char* removeConfirmFile;
+        const char* removeConfirmDownload;
+
+        // Add page
+        const char* addSubtitle;
+        const char* youtubeDesc;
+
+        // Playlists page
+        const char* myPlaylists;
+        const char* newPlaylistBtn;
+        const char* noPlaylists;
+        const char* playlistEmpty;
+        const char* addToPlaylist;
+        const char* removeFromPlaylist;
+        const char* addBtn;
+        const char* pickWallpapers;
+        const char* nothingToAdd;
+        const char* deletePlaylistTitle;
+        const char* deletePlaylistConfirm;
+        const char* interval5;
+        const char* interval15;
+        const char* interval30;
+        const char* interval60;
+
+        // Settings page
+        const char* generalSection;
+        const char* fitModeDesc;
+        const char* fitFill;
+        const char* fitFit;
+        const char* fitStretch;
+        const char* fitCenter;
+        const char* fpsDesc;
+        const char* fpsMax;
+
+        // About page
+        const char* aboutBody;
+        const char* projectPage;
+        const char* updateRowTitle;
+        const char* updateIdle;
     };
 
     inline const Strings& Get() {
@@ -159,48 +208,48 @@ namespace Localization {
             "2. Bir video seçin veya YouTube linki yapıştırın.\n",
             "Anladım, başlayalım!",
 
-            "Kütüphane",
-            "Duvar Kağıdı Ekle",
+            "Kitaplık",
+            "Duvar kağıdı ekle",
             "Ayarlar",
 
             "Duvar Kağıtlarınız:",
-            "Henüz geçmişte duvar kağıdı yok.",
-            "Kaldır",
+            "Bilgisayarınızdan bir dosya seçin veya bir YouTube videosu indirin.",
+            "Kitaplıktan kaldır",
 
-            "Yerel Dosya",
-            "Bilgisayardan Seç:",
-            "Gözat...",
-            "YouTube Videosu",
+            "Bilgisayardan seç",
+            "Video, GIF veya HLSL gölgelendirici dosyası.",
+            "Dosya seç",
+            "YouTube'dan indir",
             "URL:",
             "Getir",
             "Çözünürlükler getiriliyor... Lütfen bekleyin.",
             "Başlık:",
             "Kalite",
-            "İndir ve Oynat",
-            "YouTube video bağlantısını yapıştırın (ör. https://www.youtube.com/watch?...)",
+            "İndir ve uygula",
+            "https://www.youtube.com/watch?v=...",
 
-            "--- PERFORMANS ---",
-            "Maks. FPS:",
-            "--- GÜÇ TASARRUFU ---",
-            "Tam Ekranda Oynatmayı Duraklat",
-            "Başka bir uygulama tam ekran olduğunda duvar kağıdını duraklatır.",
-            "Pil Gücünde Oynatmayı Duraklat",
-            "Cihaz pildeyken CPU/GPU tasarrufu için duvar kağıdını duraklatır.",
-            "Windows Başlangıcında Çalıştır",
-            "Bilgisayar açıldığında uygulamayı otomatik başlatır.",
+            "Oynatma",
+            "Azami FPS",
+            "Güç tasarrufu",
+            "Tam ekranda duraklat",
+            "Tam ekran bir uygulama veya oyun açıkken oynatmayı durdurur.",
+            "Pilde duraklat",
+            "Dizüstü bilgisayar prizden çıkınca oynatmayı durdurur.",
+            "Açılışta başlat",
+            "Windows açıldığında WallpaperAnim'i otomatik çalıştırır.",
             "Dil",
 
-            "--- HAKKINDA ---",
-            "Uygulama Güncellemesi",
+            "Hakkında",
+            "Güncellemeler",
             "Güncellemeler kontrol ediliyor...",
             "Güncelleme Mevcut!",
             "Yeni bir sürüm (%s) mevcut!",
             "İndirmek için aşağıdaki butona tıklayabilirsiniz.",
             "İndir",
             "Uygulama Güncel",
-            "Harika! En güncel sürümü (%s) kullanıyorsunuz.",
+            "En güncel sürümü (%s) kullanıyorsunuz.",
 
-            "Güncellemeleri Kontrol Et",
+            "Güncellemeleri kontrol et",
             "Güncelleme indiriliyor...",
             "Güncelleme uygulanıyor, uygulama yeniden başlatılacak...",
             "Güncelleme sırasında hata oluştu.",
@@ -222,20 +271,20 @@ namespace Localization {
             "Oynatılamadı",
             "Bu video oynatılamadı. Codec'i (ör. VP9/AV1) bu Windows sürümünde desteklenmiyor olabilir. Lütfen farklı bir video deneyin.",
 
-            "Sığdırma Modu",
+            "Ekrana sığdırma",
 
-            "Duvar Kağıtlarını Otomatik Değiştir",
-            "Kütüphanedeki duvar kağıtlarını belirli aralıklarla sırayla değiştirir.",
-            "Karıştır",
-            "Değiştirme Aralığı",
+            "Otomatik değiştir",
+            "Duvar kağıtlarınızı belirli aralıklarla değiştirin.",
+            "Karışık sırayla",
+            "Değiştirme aralığı",
 
-            "Oynatma Listeleri",
-            "Aktif Liste (döngü bunu kullanır)",
-            "Yeni liste adı",
+            "Oynatma listeleri",
+            "Kaynak",
+            "Liste adı",
             "Oluştur",
             "Sil",
-            "Bir liste seçip Kütüphane'de kartların '+' düğmesiyle wallpaper ekleyin.",
-            "Tüm Kütüphane",
+            "Sıradaki duvar kağıdının seçileceği yer.",
+            "Tüm kitaplık",
 
             "Oynat",
             "Duraklat",
@@ -251,14 +300,58 @@ namespace Localization {
             " video indirildi.",
 
             "Güncelleme indirilip doğrulanacak, ardından uygulama yeniden başlatılacak.",
-            "İndir ve Kur",
-            "Bu Sürümü Atla",
-            "Daha Sonra",
+            "İndir ve kur",
+            "Bu sürümü atla",
+            "Daha sonra",
             "Sürüm notları",
             "Ayrıntılar",
             "Ayrıntılar için tıklayın.",
-            "Yeni Sürümleri Otomatik Kontrol Et",
+            "Yeni sürümleri otomatik kontrol et",
             "Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez.",
+
+            "Uygulamak için bir duvar kağıdına tıklayın.",
+            "Kitaplığınız boş",
+            "Kullanımda",
+            "Dosya bulunamadı",
+            "Gölgelendirici",
+            "Diğer seçenekler",
+            "Uygula",
+            "Kitaplıktan kaldırılsın mı?",
+            "\"%s\" kitaplıktan kaldırılacak. Dosyanız silinmez.",
+            "\"%s\" kitaplıktan kaldırılacak ve indirilen video diskten silinecek.",
+
+            "Eklediğiniz duvar kağıdı hemen uygulanır ve kitaplığınıza kaydedilir.",
+            "Video veya oynatma listesi bağlantısını yapıştırın.",
+
+            "Listelerim",
+            "Yeni liste",
+            "Henüz liste yok. Duvar kağıtlarını gruplamak için bir liste oluşturun.",
+            "Bu liste boş.",
+            "Listeye ekle",
+            "Listeden çıkar",
+            "Ekle",
+            "Listeye eklemek istediklerinizi seçin.",
+            "Kitaplığınızda eklenecek başka duvar kağıdı yok.",
+            "Listeyi sil",
+            "\"%s\" listesi silinsin mi? İçindeki duvar kağıtları kitaplığınızda kalır.",
+            "5 dakika",
+            "15 dakika",
+            "30 dakika",
+            "60 dakika",
+
+            "Genel",
+            "Görüntü oranı ekranınızdan farklı olduğunda uygulanır.",
+            "Doldur (kırp)",
+            "Sığdır (siyah bant)",
+            "Uzat (oranı boz)",
+            "Ortala (gerçek boyut)",
+            "Düşük değer daha az kaynak kullanır.",
+            "Otomatik (ekran hızı)",
+
+            "Windows 10/11 ve Linux için hafif hareketli duvar kağıdı motoru.",
+            "Proje sayfası",
+            "Yeni sürüm",
+            "Yeni bir sürüm olup olmadığına bakın.",
         };
 
         static const Strings en = {
@@ -273,47 +366,47 @@ namespace Localization {
             "Got it, let's go!",
 
             "Library",
-            "Add New Wallpaper",
+            "Add wallpaper",
             "Settings",
 
             "Your Wallpapers:",
-            "No wallpapers in your history yet.",
-            "Remove",
+            "Pick a file from your computer or download a YouTube video.",
+            "Remove from library",
 
-            "Local File",
-            "Browse PC:",
-            "Browse...",
-            "YouTube Video",
+            "From your computer",
+            "A video, GIF or HLSL shader file.",
+            "Choose file",
+            "From YouTube",
             "URL:",
             "Fetch",
             "Fetching resolutions... Please wait.",
             "Title:",
             "Quality",
-            "Download & Play",
-            "Paste YouTube video link (e.g. https://www.youtube.com/watch?...)",
+            "Download and apply",
+            "https://www.youtube.com/watch?v=...",
 
-            "--- PERFORMANCE ---",
-            "Max FPS:",
-            "--- POWER SAVING ---",
-            "Pause on Fullscreen",
-            "Pauses the wallpaper when another app goes fullscreen.",
-            "Pause on Battery Power",
-            "Pauses the wallpaper to save CPU/GPU when on battery.",
-            "Run at Windows Startup",
-            "Automatically starts the app when the computer boots.",
+            "Playback",
+            "Max FPS",
+            "Power saving",
+            "Pause on fullscreen",
+            "Stops playback while an app or game is fullscreen.",
+            "Pause on battery",
+            "Stops playback when a laptop is unplugged.",
+            "Run at startup",
+            "Starts WallpaperAnim automatically with Windows.",
             "Language",
 
-            "--- ABOUT ---",
-            "Application Update",
+            "About",
+            "Updates",
             "Checking for updates...",
             "Update Available!",
             "A new version (%s) is available!",
             "Click the button below to download.",
             "Download",
             "App is Up to Date",
-            "Great! You are using the latest version (%s).",
+            "You are using the latest version (%s).",
 
-            "Check for Updates",
+            "Check for updates",
             "Downloading update...",
             "Applying update, app will restart...",
             "Update failed.",
@@ -335,20 +428,20 @@ namespace Localization {
             "Playback failed",
             "This video could not be played. Its codec (e.g. VP9/AV1) may be unsupported on this Windows version. Please try a different video.",
 
-            "Fit Mode",
+            "Fit to screen",
 
-            "Auto-Rotate Wallpapers",
-            "Cycles through your library at a set interval.",
-            "Shuffle",
-            "Rotation Interval",
+            "Rotate automatically",
+            "Switch between your wallpapers on a timer.",
+            "Shuffle order",
+            "Switch every",
 
             "Playlists",
-            "Active Playlist (rotation uses this)",
-            "New playlist name",
+            "Source",
+            "Playlist name",
             "Create",
             "Delete",
-            "Pick a playlist, then use the '+' button on Library cards to add wallpapers.",
-            "Whole Library",
+            "Where the next wallpaper is taken from.",
+            "Whole library",
 
             "Play",
             "Pause",
@@ -364,14 +457,58 @@ namespace Localization {
             " videos downloaded.",
 
             "The update will be downloaded and verified, then the app will restart.",
-            "Download and Install",
-            "Skip This Version",
+            "Download and install",
+            "Skip this version",
             "Later",
             "Release notes",
             "Details",
             "Click for details.",
-            "Check for New Versions Automatically",
+            "Check for new versions automatically",
             "Looks at GitHub once a day and tells you when there is a new version. Nothing is downloaded until you confirm.",
+
+            "Click a wallpaper to apply it.",
+            "Your library is empty",
+            "In use",
+            "File not found",
+            "Shader",
+            "More options",
+            "Apply",
+            "Remove from library?",
+            "\"%s\" will be removed from the library. Your file is kept.",
+            "\"%s\" will be removed from the library and the downloaded video deleted from disk.",
+
+            "What you add is applied right away and saved to your library.",
+            "Paste a link to a video or a playlist.",
+
+            "My playlists",
+            "New playlist",
+            "No playlists yet. Create one to group your wallpapers.",
+            "This playlist is empty.",
+            "Add to playlist",
+            "Remove from playlist",
+            "Add",
+            "Choose the ones to add to the playlist.",
+            "There are no more wallpapers in your library to add.",
+            "Delete playlist",
+            "Delete the playlist \"%s\"? Its wallpapers stay in your library.",
+            "5 minutes",
+            "15 minutes",
+            "30 minutes",
+            "60 minutes",
+
+            "General",
+            "Used when the media has a different shape than your screen.",
+            "Fill (crop)",
+            "Fit (letterbox)",
+            "Stretch (distort)",
+            "Center (native size)",
+            "A lower value uses fewer resources.",
+            "Automatic (screen rate)",
+
+            "Lightweight animated wallpaper engine for Windows 10/11 and Linux.",
+            "Project page",
+            "New version",
+            "See whether a newer version is out.",
         };
 
         return wcscmp(CurrentLanguage(), L"tr") == 0 ? tr : en;

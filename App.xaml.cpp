@@ -412,6 +412,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 if (LoadMedia(nextPath)) {
                     config.lastVideoPath = nextPath;
                     Config::ConfigManager::GetInstance().Save();
+                    if (auto ui = window.try_as<WallpaperAnimWinUI::MainWindow>()) {
+                        winrt::get_self<implementation::MainWindow>(ui)->UpdateActiveCard();
+                    }
                     break;
                 }
             }

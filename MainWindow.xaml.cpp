@@ -13,6 +13,10 @@
 #include "src/version.h"
 #include <winrt/Microsoft.UI.Xaml.Media.Imaging.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Composition.SystemBackdrops.h>
+#include <winrt/Microsoft.UI.Xaml.Automation.h>
+#include <winrt/Microsoft.UI.Xaml.Input.h>
+#include <winrt/Windows.Graphics.h>
 #include <winrt/Windows.Storage.Pickers.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -35,26 +39,143 @@ using namespace winrt::Microsoft::UI::Xaml::Media::Imaging;
 
 namespace winrt::WallpaperAnimWinUI::implementation
 {
+    // Built from XAML text rather than in code so that the theme resources keep following
+    // the system's light/dark mode.
+    static constexpr wchar_t kCardXaml[] = LR"(
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      Width="228" CornerRadius="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+    <Grid.RowDefinitions>
+        <RowDefinition Height="128"/>
+        <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Grid Background="{ThemeResource ControlFillColorSecondaryBrush}">
+        <FontIcon Glyph="&#xEB9F;" FontSize="28" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+        <Image x:Name="CardThumb" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Grid>
+    <Border x:Name="CardBadge" Visibility="Collapsed" Width="24" Height="24" CornerRadius="12" Margin="10"
+            HorizontalAlignment="Left" VerticalAlignment="Top" Background="{ThemeResource AccentFillColorDefaultBrush}">
+        <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+    </Border>
+    <Button x:Name="CardMore" Width="32" Height="32" Padding="0" Margin="8" BorderThickness="0" CornerRadius="6"
+            HorizontalAlignment="Right" VerticalAlignment="Top">
+        <Button.Resources>
+            <SolidColorBrush x:Key="ButtonBackground" Color="#A0000000"/>
+            <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#D0000000"/>
+            <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#E0000000"/>
+            <SolidColorBrush x:Key="ButtonForeground" Color="White"/>
+            <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="White"/>
+            <SolidColorBrush x:Key="ButtonForegroundPressed" Color="White"/>
+        </Button.Resources>
+        <FontIcon Glyph="&#xE712;" FontSize="14"/>
+    </Button>
+    <StackPanel Grid.Row="1" Padding="12,8,12,10">
+        <TextBlock x:Name="CardName" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+        <TextBlock x:Name="CardCaption" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="NoWrap"
+                   TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+    </StackPanel>
+    <Border Grid.RowSpan="2" IsHitTestVisible="False" BorderThickness="1" CornerRadius="8"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
+    <Border x:Name="CardActive" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed" BorderThickness="2"
+            CornerRadius="8" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"/>
+</Grid>)";
+
+    // Wallpaper name with a small thumbnail, for the lists on the playlists page.
+    static constexpr wchar_t kRowXaml[] = LR"(
+<StackPanel xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            Orientation="Horizontal" Spacing="12" Padding="0,6">
+    <Border Width="64" Height="36" CornerRadius="4" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+        <Image x:Name="RowThumb" Stretch="UniformToFill"/>
+    </Border>
+    <TextBlock x:Name="RowName" VerticalAlignment="Center"/>
+</StackPanel>)";
+
+    static hstring Loc(const char* utf8) { return winrt::to_hstring(utf8); }
+
+    // Fills the single "%s" of a localized string.
+    static hstring LocFormat(const char* format, std::wstring_view value)
+    {
+        std::wstring text{ winrt::to_hstring(format) };
+        const auto pos = text.find(L"%s");
+        if (pos != std::wstring::npos) text.replace(pos, 2, value);
+        return hstring(text);
+    }
+
+    // The title of a row is a separate TextBlock, so screen readers need to be told.
+    static void SetName(DependencyObject const& control, const char* utf8)
+    {
+        winrt::Microsoft::UI::Xaml::Automation::AutomationProperties::SetName(control, Loc(utf8));
+    }
+
+    static void SetThumbnail(Image const& image, std::wstring const& thumbPath, int width)
+    {
+        std::error_code ec;
+        if (thumbPath.empty() || !std::filesystem::exists(thumbPath, ec)) return;
+        BitmapImage bitmap;
+        // Decode at display size; full-size decodes add up quickly.
+        bitmap.DecodePixelType(DecodePixelType::Logical);
+        bitmap.DecodePixelWidth(width);
+        bitmap.UriSource(Uri(L"file:///" + hstring(thumbPath)));
+        image.Source(bitmap);
+    }
+
+    static UIElement MakeRow(std::wstring const& name, std::wstring const& thumbPath)
+    {
+        auto row = Markup::XamlReader::Load(kRowXaml).as<StackPanel>();
+        row.FindName(L"RowName").as<TextBlock>().Text(name);
+        SetThumbnail(row.FindName(L"RowThumb").as<Image>(), thumbPath, 64);
+        return row;
+    }
+
+    static Config::Playlist* FindPlaylist(std::wstring const& name)
+    {
+        for (auto& playlist : Config::ConfigManager::GetInstance().GetConfig().playlists) {
+            if (playlist.name == name) return &playlist;
+        }
+        return nullptr;
+    }
+
+    static bool Contains(Config::Playlist const& playlist, std::wstring const& path)
+    {
+        return std::find(playlist.paths.begin(), playlist.paths.end(), path) != playlist.paths.end();
+    }
+
+    // Replaces the entries, keeping the selected position.
+    static void SetItems(ComboBox const& box, std::initializer_list<const char*> items)
+    {
+        const int32_t selected = box.SelectedIndex();
+        box.Items().Clear();
+        for (const char* item : items) box.Items().Append(box_value(Loc(item)));
+        box.SelectedIndex(selected);
+    }
+
     MainWindow::MainWindow()
     {
         LogApp("MainWindow: Entering constructor");
         InitializeComponent();
         LogApp("MainWindow: InitializeComponent done");
         
+        ExtendsContentIntoTitleBar(true);
+        SetTitleBar(AppTitleBar());
+
+        // Windows 10 has no Mica; there the solid background set in XAML stays.
         try {
-            SystemBackdrop(winrt::Microsoft::UI::Xaml::Media::MicaBackdrop());
-            LogApp("MainWindow: MicaBackdrop initialized");
+            if (winrt::Microsoft::UI::Composition::SystemBackdrops::MicaController::IsSupported()) {
+                SystemBackdrop(winrt::Microsoft::UI::Xaml::Media::MicaBackdrop());
+                RootGrid().Background(nullptr);
+            }
         } catch (...) {
             LogApp("MainWindow: MicaBackdrop failed (handled)");
         }
-
-        // Show the real app version from a single source of truth (version.h)
-        TxtAppVersion().Text(L"v" APP_VERSION_STRING_W);
 
         LogApp("MainWindow: Loading Config");
         // Initialize Settings from Config
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         
+        // The selectors need their entries before a position can be selected.
+        LoadLocalization();
+
         LogApp("MainWindow: Setting TglBattery");
         TglBattery().IsOn(config.pauseOnBattery);
         LogApp("MainWindow: Setting TglFullscreen");
@@ -103,10 +224,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         this->AppWindow().Closing({ this, &MainWindow::OnAppWindowClosing });
 
-        LogApp("MainWindow: Loading Localization");
-        LoadLocalization();
-        LogApp("MainWindow: Refreshing Library");
-        RefreshLibrary();
+        NavigateTo(NavLibrary());
+        SetInitialSize();
         LogApp("MainWindow: Exiting constructor");
 
         // Set Window Icon
@@ -129,6 +248,17 @@ namespace winrt::WallpaperAnimWinUI::implementation
             AutoCheckForUpdate();
         });
         m_updateTimer.Start();
+    }
+
+    void MainWindow::SetInitialSize()
+    {
+        const auto area = winrt::Microsoft::UI::Windowing::DisplayArea::GetFromWindowId(
+            this->AppWindow().Id(), winrt::Microsoft::UI::Windowing::DisplayAreaFallback::Primary).WorkArea();
+        const double scale = GetDpiForWindow(GetWindowHandle()) / 96.0; // AppWindow uses pixels
+        const int32_t width = std::min((int32_t)(1080 * scale), area.Width);
+        const int32_t height = std::min((int32_t)(740 * scale), area.Height);
+        this->AppWindow().MoveAndResize({ area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2,
+                                          width, height });
     }
 
     void MainWindow::OnAppWindowClosing(winrt::Microsoft::UI::Windowing::AppWindow const& sender, winrt::Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args)
@@ -199,177 +329,295 @@ namespace winrt::WallpaperAnimWinUI::implementation
     {
         auto& strings = Localization::Get();
 
-        // Title
-        Title(winrt::to_hstring(strings.settingsTitle));
+        m_updatingUi = true;
 
-        // Sidebar tabs
-        TxtTabLibrary().Text(winrt::to_hstring(strings.tabLibrary));
-        TxtTabAdd().Text(winrt::to_hstring(strings.tabAddNew));
-        TxtTabSettings().Text(winrt::to_hstring(strings.tabSettings));
+        Title(Loc(strings.settingsTitle));
 
-        // Headers
-        TxtLibraryHeader().Text(winrt::to_hstring(strings.tabLibrary));
-        TxtAddHeader().Text(winrt::to_hstring(strings.tabAddNew));
-        TxtSettingsHeader().Text(winrt::to_hstring(strings.tabSettings));
+        // Navigation and page headers
+        NavLibrary().Content(box_value(Loc(strings.tabLibrary)));
+        NavAdd().Content(box_value(Loc(strings.tabAddNew)));
+        NavPlaylists().Content(box_value(Loc(strings.playlistsHeader)));
+        NavSettings().Content(box_value(Loc(strings.tabSettings)));
+        NavAbout().Content(box_value(Loc(strings.aboutTitle)));
+        TxtLibraryHeader().Text(Loc(strings.tabLibrary));
+        TxtAddHeader().Text(Loc(strings.tabAddNew));
+        TxtPlaylistsPageHeader().Text(Loc(strings.playlistsHeader));
+        TxtSettingsHeader().Text(Loc(strings.tabSettings));
+        TxtAboutHeader().Text(Loc(strings.aboutTitle));
 
-        // Local file UI
-        TxtLocalTitle().Text(winrt::to_hstring(strings.localFile));
-        TxtLocalDesc().Text(winrt::to_hstring(strings.browsePC));
-        BtnBrowse().Content(box_value(winrt::to_hstring(strings.browseBtn)));
+        // Library
+        TxtLibraryHint().Text(Loc(strings.libraryHint));
+        TxtGoToAdd().Text(Loc(strings.tabAddNew));
+        TxtLibraryEmptyTitle().Text(Loc(strings.libraryEmptyTitle));
+        TxtLibraryEmptyDesc().Text(Loc(strings.noHistory));
 
-        // YouTube UI
-        TxtYoutubeTitle().Text(winrt::to_hstring(strings.youtubeVideo));
+        // Add
+        TxtAddSubtitle().Text(Loc(strings.addSubtitle));
+        TxtLocalTitle().Text(Loc(strings.localFile));
+        TxtLocalDesc().Text(Loc(strings.browsePC));
+        TxtBrowse().Text(Loc(strings.browseBtn));
+        TxtYoutubeTitle().Text(Loc(strings.youtubeVideo));
+        TxtYoutubeDesc().Text(Loc(strings.youtubeDesc));
         const bool canStop = m_downloadJob && m_downloadJob->videos.size() > 1;
-        BtnDownload().Content(box_value(winrt::to_hstring(canStop ? strings.stopBtn : strings.downloadPlayBtn)));
-        TxtYoutubeUrl().PlaceholderText(winrt::to_hstring(strings.youtubePlaceholder));
+        BtnDownload().Content(box_value(Loc(canStop ? strings.stopBtn : strings.downloadPlayBtn)));
+        TxtYoutubeUrl().PlaceholderText(Loc(strings.youtubePlaceholder));
+        SetName(TxtYoutubeUrl(), strings.youtubeDesc);
 
-        // Settings toggles
-        TglBattery().Header(box_value(winrt::to_hstring(strings.pauseBattery)));
-        TxtTglBatteryDesc().Text(winrt::to_hstring(strings.pauseBatteryDesc));
-        TglFullscreen().Header(box_value(winrt::to_hstring(strings.pauseFullscreen)));
-        TxtTglFullscreenDesc().Text(winrt::to_hstring(strings.pauseFullscreenDesc));
-        TglStartup().Header(box_value(winrt::to_hstring(strings.runAtStartup)));
-        TxtTglStartupDesc().Text(winrt::to_hstring(strings.runAtStartupDesc));
-        TxtFpsLabel().Text(winrt::to_hstring(strings.maxFps));
-        TxtFitModeLabel().Text(winrt::to_hstring(strings.fitModeLabel));
-        TglPlaylist().Header(box_value(winrt::to_hstring(strings.playlistTitle)));
-        TxtPlaylistDesc().Text(winrt::to_hstring(strings.playlistDesc));
-        TglShuffle().Header(box_value(winrt::to_hstring(strings.playlistShuffle)));
-        TxtPlaylistIntervalLabel().Text(winrt::to_hstring(strings.playlistIntervalLabel));
-        TxtPlaylistsHeader().Text(winrt::to_hstring(strings.playlistsHeader));
-        TxtActivePlaylistLabel().Text(winrt::to_hstring(strings.activePlaylistLabel));
-        TxtNewPlaylistName().PlaceholderText(winrt::to_hstring(strings.newPlaylistPlaceholder));
-        BtnCreatePlaylist().Content(box_value(winrt::to_hstring(strings.createBtn)));
-        BtnDeletePlaylist().Content(box_value(winrt::to_hstring(strings.deleteBtn)));
-        TxtPlaylistHint().Text(winrt::to_hstring(strings.playlistHint));
-        TxtLanguageLabel().Text(winrt::to_hstring(strings.languageLabel));
+        // Playlists
+        TxtPlaylistDesc().Text(Loc(strings.playlistDesc));
+        TxtPlaylistTitle().Text(Loc(strings.playlistTitle));
+        SetName(TglPlaylist(), strings.playlistTitle);
+        TxtActivePlaylistLabel().Text(Loc(strings.activePlaylistLabel));
+        TxtPlaylistHint().Text(Loc(strings.playlistHint));
+        SetName(CmbActivePlaylist(), strings.activePlaylistLabel);
+        TxtPlaylistIntervalLabel().Text(Loc(strings.playlistIntervalLabel));
+        SetName(CmbPlaylistInterval(), strings.playlistIntervalLabel);
+        SetItems(CmbPlaylistInterval(), { strings.interval5, strings.interval15, strings.interval30, strings.interval60 });
+        TxtShuffle().Text(Loc(strings.playlistShuffle));
+        SetName(TglShuffle(), strings.playlistShuffle);
+        TxtPlaylistsHeader().Text(Loc(strings.myPlaylists));
+        TxtCreatePlaylist().Text(Loc(strings.newPlaylistBtn));
+        TxtNoPlaylists().Text(Loc(strings.noPlaylists));
+        TxtPlaylistEmpty().Text(Loc(strings.playlistEmpty));
+        TxtAddToPlaylist().Text(Loc(strings.addBtn));
+        BtnRemoveFromPlaylist().Content(box_value(Loc(strings.removeFromPlaylist)));
+        SetName(BtnDeletePlaylist(), strings.deletePlaylistTitle);
+        ToolTipService::SetToolTip(BtnDeletePlaylist(), box_value(Loc(strings.deletePlaylistTitle)));
 
-        // Update UI
-        TxtUpdateHeader().Text(winrt::to_hstring(strings.checkUpdate));
-        BtnUpdate().Content(box_value(winrt::to_hstring(strings.updateBtn)));
-        BtnUpdateDetails().Content(box_value(winrt::to_hstring(strings.updateDetailsBtn)));
-        TglAutoUpdate().Header(box_value(winrt::to_hstring(strings.autoUpdateLabel)));
-        TxtTglAutoUpdateDesc().Text(winrt::to_hstring(strings.autoUpdateDesc));
+        // Settings
+        TxtSectionPlayback().Text(Loc(strings.performance));
+        TxtFitModeLabel().Text(Loc(strings.fitModeLabel));
+        TxtFitModeDesc().Text(Loc(strings.fitModeDesc));
+        SetName(CmbFitMode(), strings.fitModeLabel);
+        SetItems(CmbFitMode(), { strings.fitFill, strings.fitFit, strings.fitStretch, strings.fitCenter });
+        TxtFpsLabel().Text(Loc(strings.maxFps));
+        TxtFpsDesc().Text(Loc(strings.fpsDesc));
+        SetName(CmbFps(), strings.maxFps);
+        SetItems(CmbFps(), { strings.fpsMax, "60 FPS", "30 FPS" });
+        TxtSectionPower().Text(Loc(strings.powerSaving));
+        TxtTglFullscreen().Text(Loc(strings.pauseFullscreen));
+        TxtTglFullscreenDesc().Text(Loc(strings.pauseFullscreenDesc));
+        SetName(TglFullscreen(), strings.pauseFullscreen);
+        TxtTglBattery().Text(Loc(strings.pauseBattery));
+        TxtTglBatteryDesc().Text(Loc(strings.pauseBatteryDesc));
+        SetName(TglBattery(), strings.pauseBattery);
+        TxtSectionGeneral().Text(Loc(strings.generalSection));
+        TxtTglStartup().Text(Loc(strings.runAtStartup));
+        TxtTglStartupDesc().Text(Loc(strings.runAtStartupDesc));
+        SetName(TglStartup(), strings.runAtStartup);
+        TxtLanguageLabel().Text(Loc(strings.languageLabel));
+        SetName(CmbLanguage(), strings.languageLabel);
+        if (CmbLanguage().Items().Size() == 0) { // the same in every language
+            CmbLanguage().Items().Append(box_value(L"T\u00FCrk\u00E7e"));
+            CmbLanguage().Items().Append(box_value(L"English"));
+        }
 
-        // Repopulate the playlist selector (its "Whole Library" entry is localized).
+        // About and updates
+        TxtAppVersion().Text(L"WallpaperAnim " APP_VERSION_STRING_W);
+        TxtAboutBody().Text(Loc(strings.aboutBody));
+        LnkProject().Content(box_value(Loc(strings.projectPage)));
+        TxtUpdateHeader().Text(Loc(strings.checkUpdate));
+        TxtUpdateRow().Text(Loc(strings.updateRowTitle));
+        TxtUpdateStatus().Text(Loc(strings.updateIdle));
+        BtnUpdate().Content(box_value(Loc(strings.updateBtn)));
+        BtnUpdateDetails().Content(box_value(Loc(strings.updateDetailsBtn)));
+        TxtTglAutoUpdate().Text(Loc(strings.autoUpdateLabel));
+        TxtTglAutoUpdateDesc().Text(Loc(strings.autoUpdateDesc));
+        SetName(TglAutoUpdate(), strings.autoUpdateLabel);
+
+        m_updatingUi = false;
+
+        // These show localized text of their own ("Whole library", "In use").
         RefreshPlaylistUI();
+        RefreshLibrary();
+    }
+
+    void MainWindow::NavigateTo(NavigationViewItem const& item)
+    {
+        Nav().SelectedItem(item); // Nav_SelectionChanged shows the page
+    }
+
+    void MainWindow::Nav_SelectionChanged(NavigationView const&, NavigationViewSelectionChangedEventArgs const& e)
+    {
+        auto item = e.SelectedItem().try_as<NavigationViewItem>();
+        if (!item) return;
+        const auto tag = unbox_value<hstring>(item.Tag());
+        const auto show = [&](UIElement const& page, std::wstring_view name) {
+            page.Visibility(tag == name ? Visibility::Visible : Visibility::Collapsed);
+        };
+        show(PageLibrary(), L"library");
+        show(PageAdd(), L"add");
+        show(PagePlaylists(), L"playlists");
+        show(PageSettings(), L"settings");
+        show(PageAbout(), L"about");
+    }
+
+    void MainWindow::BtnGoToAdd_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        NavigateTo(NavAdd());
     }
 
     void MainWindow::RefreshLibrary()
     {
-        auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        auto& strings = Localization::Get();
+        const auto& history = Config::ConfigManager::GetInstance().GetConfig().history;
         LibraryGridView().Items().Clear();
 
-        for (const auto& item : config.history) {
-            auto rootGrid = winrt::Microsoft::UI::Xaml::Controls::Grid();
-            rootGrid.Width(220);
-            rootGrid.Margin({0,0,12,12});
-            rootGrid.CornerRadius({8,8,8,8});
-            
-            // Background brush for the root grid
-            auto color = winrt::Microsoft::UI::ColorHelper::FromArgb(255, 45, 45, 48); // #2D2D30
-            auto bgBrush = winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(color);
-            rootGrid.Background(bgBrush);
+        for (const auto& item : history) {
+            auto card = Markup::XamlReader::Load(kCardXaml).as<Grid>();
+            card.Tag(box_value(hstring(item.path))); // read back on click
+            card.FindName(L"CardName").as<TextBlock>().Text(item.name);
+            ToolTipService::SetToolTip(card, box_value(hstring(item.name)));
+            SetThumbnail(card.FindName(L"CardThumb").as<Image>(), item.thumbPath, 228);
 
-            auto rowDefs = rootGrid.RowDefinitions();
-            auto r0 = winrt::Microsoft::UI::Xaml::Controls::RowDefinition();
-            r0.Height({124, winrt::Microsoft::UI::Xaml::GridUnitType::Pixel});
-            auto r1 = winrt::Microsoft::UI::Xaml::Controls::RowDefinition();
-            r1.Height({1, winrt::Microsoft::UI::Xaml::GridUnitType::Auto});
-            rowDefs.Append(r0);
-            rowDefs.Append(r1);
+            // The menu is built when opened: it lists the playlists of that moment.
+            auto more = card.FindName(L"CardMore").as<Button>();
+            SetName(more, strings.moreOptions);
+            more.Click([this, path = item.path](IInspectable const& sender, RoutedEventArgs const&) {
+                BuildCardMenu(path).ShowAt(sender.as<FrameworkElement>());
+            });
+            card.RightTapped([this, path = item.path](IInspectable const& sender, Input::RightTappedRoutedEventArgs const& e) {
+                auto target = sender.as<FrameworkElement>();
+                BuildCardMenu(path).ShowAt(target, e.GetPosition(target));
+                e.Handled(true);
+            });
 
-            auto img = winrt::Microsoft::UI::Xaml::Controls::Image();
-            img.Stretch(winrt::Microsoft::UI::Xaml::Media::Stretch::UniformToFill);
-            img.Height(124);
-            winrt::Microsoft::UI::Xaml::Controls::Grid::SetRow(img, 0);
+            LibraryGridView().Items().Append(card);
+        }
+
+        PanelLibraryEmpty().Visibility(history.empty() ? Visibility::Visible : Visibility::Collapsed);
+        TxtLibraryHint().Visibility(history.empty() ? Visibility::Collapsed : Visibility::Visible);
+        UpdateActiveCard();
+    }
+
+    void MainWindow::UpdateActiveCard()
+    {
+        auto& strings = Localization::Get();
+        const auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        auto cards = LibraryGridView().Items();
+        // Cards are in history order; every change of the history rebuilds them.
+        const uint32_t count = std::min(cards.Size(), (uint32_t)config.history.size());
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto& item = config.history[i];
+            auto card = cards.GetAt(i).as<Grid>();
+            const bool active = item.path == config.lastVideoPath;
+            const auto visibility = active ? Visibility::Visible : Visibility::Collapsed;
+            card.FindName(L"CardBadge").as<Border>().Visibility(visibility);
+            card.FindName(L"CardActive").as<Border>().Visibility(visibility);
 
             std::error_code ec;
-            if (!item.thumbPath.empty() && std::filesystem::exists(item.thumbPath, ec)) {
-                auto bitmap = winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage();
-                bitmap.DecodePixelWidth(220); // the card's width; full-size decodes add up quickly
-                bitmap.UriSource(winrt::Windows::Foundation::Uri(L"file:///" + winrt::hstring(item.thumbPath)));
-                img.Source(bitmap);
-            }
-
-            auto lowerGrid = winrt::Microsoft::UI::Xaml::Controls::Grid();
-            lowerGrid.Padding({8,8,8,8});
-            winrt::Microsoft::UI::Xaml::Controls::Grid::SetRow(lowerGrid, 1);
-            auto colDefs = lowerGrid.ColumnDefinitions();
-            auto c0 = winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition();
-            c0.Width({1, winrt::Microsoft::UI::Xaml::GridUnitType::Star});
-            auto c1 = winrt::Microsoft::UI::Xaml::Controls::ColumnDefinition();
-            c1.Width({1, winrt::Microsoft::UI::Xaml::GridUnitType::Auto});
-            colDefs.Append(c0);
-            colDefs.Append(c1);
-
-            auto tb = winrt::Microsoft::UI::Xaml::Controls::TextBlock();
-            tb.Text(winrt::hstring(item.name));
-            tb.TextTrimming(winrt::Microsoft::UI::Xaml::TextTrimming::CharacterEllipsis);
-            tb.VerticalAlignment(winrt::Microsoft::UI::Xaml::VerticalAlignment::Center);
-            winrt::Microsoft::UI::Xaml::Controls::Grid::SetColumn(tb, 0);
-
-            // Buttons live in a horizontal strip in the auto-width column.
-            auto btnStrip = winrt::Microsoft::UI::Xaml::Controls::StackPanel();
-            btnStrip.Orientation(winrt::Microsoft::UI::Xaml::Controls::Orientation::Horizontal);
-            winrt::Microsoft::UI::Xaml::Controls::Grid::SetColumn(btnStrip, 1);
-
-            // "Add to / remove from the active playlist" toggle — only shown when a
-            // playlist is selected. A check mark means the item is already in it.
-            bool inPlaylist = false;
-            if (!config.activePlaylist.empty()) {
-                for (const auto& pl : config.playlists) {
-                    if (pl.name == config.activePlaylist) {
-                        inPlaylist = std::find(pl.paths.begin(), pl.paths.end(), item.path) != pl.paths.end();
-                        break;
-                    }
-                }
-                auto plBtn = winrt::Microsoft::UI::Xaml::Controls::Button();
-                plBtn.Background(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-                plBtn.BorderThickness({0,0,0,0});
-                plBtn.Padding({4,4,4,4});
-                plBtn.Tag(box_value(winrt::hstring(item.path)));
-                plBtn.Click({this, &MainWindow::BtnTogglePlaylistItem_Click});
-                auto plSym = winrt::Microsoft::UI::Xaml::Controls::SymbolIcon();
-                plSym.Symbol(inPlaylist ? winrt::Microsoft::UI::Xaml::Controls::Symbol::Accept
-                                        : winrt::Microsoft::UI::Xaml::Controls::Symbol::Add);
-                plBtn.Content(plSym);
-                btnStrip.Children().Append(plBtn);
-            }
-
-            auto btn = winrt::Microsoft::UI::Xaml::Controls::Button();
-            btn.Background(winrt::Microsoft::UI::Xaml::Media::SolidColorBrush(winrt::Microsoft::UI::Colors::Transparent()));
-            btn.BorderThickness({0,0,0,0});
-            btn.Padding({4,4,4,4});
-            btn.Tag(box_value(winrt::hstring(item.path)));
-            btn.Click({this, &MainWindow::BtnDeleteWallpaper_Click});
-
-            auto sym = winrt::Microsoft::UI::Xaml::Controls::SymbolIcon();
-            sym.Symbol(winrt::Microsoft::UI::Xaml::Controls::Symbol::Delete);
-            btn.Content(sym);
-            btnStrip.Children().Append(btn);
-
-            lowerGrid.Children().Append(tb);
-            lowerGrid.Children().Append(btnStrip);
-
-            rootGrid.Children().Append(img);
-            rootGrid.Children().Append(lowerGrid);
-            
-            // Set the path to the root Grid tag so we can read it on click
-            rootGrid.Tag(box_value(winrt::hstring(item.path)));
-
-            LibraryGridView().Items().Append(rootGrid);
+            hstring caption;
+            if (!std::filesystem::exists(item.path, ec)) caption = Loc(strings.fileMissing);
+            else if (active) caption = Loc(strings.inUse);
+            else if (item.type == 1) caption = L"GIF";
+            else if (item.type == 2) caption = Loc(strings.typeShader);
+            else if (item.type == 3) caption = L"YouTube";
+            else caption = L"Video";
+            card.FindName(L"CardCaption").as<TextBlock>().Text(caption);
         }
     }
 
-    void MainWindow::Tab_Click(IInspectable const& sender, RoutedEventArgs const&)
+    MenuFlyout MainWindow::BuildCardMenu(std::wstring const& path)
     {
-        auto button = sender.as<Button>();
-        auto tag = winrt::unbox_value<hstring>(button.Tag());
+        auto& strings = Localization::Get();
+        MenuFlyout menu;
 
-        GridLibrary().Visibility(tag == L"library" ? Visibility::Visible : Visibility::Collapsed);
-        GridAdd().Visibility(tag == L"add" ? Visibility::Visible : Visibility::Collapsed);
-        GridSettings().Visibility(tag == L"settings" ? Visibility::Visible : Visibility::Collapsed);
+        MenuFlyoutItem apply;
+        apply.Text(Loc(strings.applyBtn));
+        apply.Click([this, path](auto&&, auto&&) { ApplyWallpaper(path); });
+        menu.Items().Append(apply);
+
+        MenuFlyoutSubItem lists;
+        lists.Text(Loc(strings.addToPlaylist));
+        for (const auto& playlist : Config::ConfigManager::GetInstance().GetConfig().playlists) {
+            ToggleMenuFlyoutItem entry;
+            entry.Text(playlist.name);
+            entry.IsChecked(Contains(playlist, path));
+            entry.Click([this, path, name = playlist.name](auto&&, auto&&) {
+                Config::Playlist* target = FindPlaylist(name);
+                if (!target) return;
+                if (Contains(*target, path)) std::erase(target->paths, path);
+                else target->paths.push_back(path);
+                Config::ConfigManager::GetInstance().Save();
+                ShowSelectedPlaylist();
+            });
+            lists.Items().Append(entry);
+        }
+        if (lists.Items().Size() > 0) lists.Items().Append(MenuFlyoutSeparator());
+        MenuFlyoutItem create;
+        create.Text(Loc(strings.newPlaylistBtn));
+        create.Click([this, path](auto&&, auto&&) { AddToNewPlaylist(path); });
+        lists.Items().Append(create);
+        menu.Items().Append(lists);
+
+        menu.Items().Append(MenuFlyoutSeparator());
+        MenuFlyoutItem remove;
+        remove.Text(Loc(strings.remove));
+        remove.Click([this, path](auto&&, auto&&) { ConfirmRemoveWallpaper(path); });
+        menu.Items().Append(remove);
+        return menu;
+    }
+
+    winrt::fire_and_forget MainWindow::AddToNewPlaylist(std::wstring path)
+    {
+        auto lifetime = get_strong();
+        const std::wstring name{ co_await AskPlaylistName() };
+        if (name.empty()) co_return;
+        CreatePlaylist(name);
+        Config::Playlist* playlist = FindPlaylist(name);
+        if (!playlist || Contains(*playlist, path)) co_return;
+        playlist->paths.push_back(path);
+        Config::ConfigManager::GetInstance().Save();
+        ShowSelectedPlaylist();
+    }
+
+    IAsyncOperation<bool> MainWindow::Confirm(hstring title, hstring body, hstring action)
+    {
+        auto lifetime = get_strong();
+        TextBlock text;
+        text.Text(body);
+        text.TextWrapping(TextWrapping::Wrap);
+
+        ContentDialog dialog;
+        dialog.XamlRoot(this->Content().XamlRoot());
+        dialog.Title(box_value(title));
+        dialog.Content(text);
+        dialog.PrimaryButtonText(action);
+        dialog.CloseButtonText(Loc(Localization::Get().cancelBtn));
+        dialog.DefaultButton(ContentDialogButton::Close);
+        try {
+            co_return co_await dialog.ShowAsync() == ContentDialogResult::Primary;
+        } catch (winrt::hresult_error const&) {
+            // Another dialog is open; same as cancelling.
+        }
+        co_return false;
+    }
+
+    // The trimmed name, or empty when cancelled.
+    IAsyncOperation<hstring> MainWindow::AskPlaylistName()
+    {
+        auto lifetime = get_strong();
+        auto& strings = Localization::Get();
+        TextBox input;
+        input.PlaceholderText(Loc(strings.newPlaylistPlaceholder));
+
+        ContentDialog dialog;
+        dialog.XamlRoot(this->Content().XamlRoot());
+        dialog.Title(box_value(Loc(strings.newPlaylistBtn)));
+        dialog.Content(input);
+        dialog.PrimaryButtonText(Loc(strings.createBtn));
+        dialog.CloseButtonText(Loc(strings.cancelBtn));
+        dialog.DefaultButton(ContentDialogButton::Primary);
+        try {
+            if (co_await dialog.ShowAsync() != ContentDialogResult::Primary) co_return hstring();
+        } catch (winrt::hresult_error const&) {
+            co_return hstring();
+        }
+        const std::wstring name{ input.Text() };
+        const size_t first = name.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos) co_return hstring();
+        const size_t last = name.find_last_not_of(L" \t\r\n");
+        co_return hstring(name.substr(first, last - first + 1));
     }
 
     void MainWindow::LibraryGridView_ItemClick(IInspectable const&, ItemClickEventArgs const& e)
@@ -377,23 +625,38 @@ namespace winrt::WallpaperAnimWinUI::implementation
         auto clickedGrid = e.ClickedItem().as<winrt::Microsoft::UI::Xaml::Controls::Grid>();
         auto path = winrt::unbox_value<hstring>(clickedGrid.Tag());
 
-        auto& config = Config::ConfigManager::GetInstance().GetConfig();
-        config.lastVideoPath = path.c_str();
-        Config::ConfigManager::GetInstance().Save();
-
-        // Notify background window
-        auto appImpl = App::GetInstance();
-        PostMessage(appImpl->GetWallpaperHwnd(), WM_APP_CONFIG_CHANGED, 0, 0);
+        ApplyWallpaper(std::wstring(path));
     }
 
-    void MainWindow::BtnDeleteWallpaper_Click(IInspectable const& sender, RoutedEventArgs const&)
+    void MainWindow::ApplyWallpaper(std::wstring const& path)
     {
-        auto button = sender.as<Button>();
-        auto path = winrt::unbox_value<hstring>(button.Tag());
+        Config::ConfigManager::GetInstance().GetConfig().lastVideoPath = path;
+        Config::ConfigManager::GetInstance().Save();
+        UpdateActiveCard();
 
+        // Notify background window
+        PostMessage(App::GetInstance()->GetWallpaperHwnd(), WM_APP_CONFIG_CHANGED, 0, 0);
+    }
+
+    winrt::fire_and_forget MainWindow::ConfirmRemoveWallpaper(std::wstring path)
+    {
+        auto lifetime = get_strong();
+        auto& strings = Localization::Get();
+        hstring body;
+        for (const auto& item : Config::ConfigManager::GetInstance().GetConfig().history) {
+            if (item.path != path) continue;
+            // Only downloads are deleted from disk; see RemoveWallpaper.
+            body = LocFormat(item.type == 3 ? strings.removeConfirmDownload : strings.removeConfirmFile, item.name);
+            break;
+        }
+        if (co_await Confirm(Loc(strings.removeConfirmTitle), body, Loc(strings.remove))) RemoveWallpaper(path);
+    }
+
+    void MainWindow::RemoveWallpaper(std::wstring const& path)
+    {
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         auto it = std::remove_if(config.history.begin(), config.history.end(), [&](const auto& item) {
-            return item.path == path.c_str();
+            return item.path == path;
         });
         if (it != config.history.end()) {
             // Clean up files owned by the app before dropping the history entries.
@@ -412,10 +675,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
             config.history.erase(it, config.history.end());
             // Playlists refer to items by path; a leftover could no longer be removed from the UI.
             for (auto& pl : config.playlists) {
-                pl.paths.erase(std::remove(pl.paths.begin(), pl.paths.end(), path.c_str()), pl.paths.end());
+                std::erase(pl.paths, path);
             }
             Config::ConfigManager::GetInstance().Save();
             RefreshLibrary();
+            ShowSelectedPlaylist();
         }
     }
 
@@ -467,6 +731,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
             // Refresh UI
             RefreshLibrary();
+            NavigateTo(NavLibrary());
 
             // Notify app
             auto appImpl = App::GetInstance();
@@ -496,8 +761,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         BtnDownload().IsEnabled(false);
         PrgDownload().Value(0);
         PrgDownload().Visibility(Visibility::Visible);
-        TxtDownloadStatus().Visibility(Visibility::Visible);
-        TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().downloadStarting));
+        SetDownloadStatus(winrt::to_hstring(Localization::Get().downloadStarting));
 
         const std::string urlUtf8 = winrt::to_string(url);
         auto dispatcher = this->DispatcherQueue();
@@ -525,7 +789,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
     {
         auto lifetime = get_strong();
         auto& strings = Localization::Get();
-        TxtDownloadStatus().Text(L"");
+        SetDownloadStatus(L"");
 
         ContentDialog dialog;
         dialog.XamlRoot(this->Content().XamlRoot());
@@ -625,6 +889,12 @@ namespace winrt::WallpaperAnimWinUI::implementation
         DownloadNext();
     }
 
+    void MainWindow::SetDownloadStatus(winrt::hstring const& text)
+    {
+        TxtDownloadStatus().Text(text);
+        TxtDownloadStatus().Visibility(text.empty() ? Visibility::Collapsed : Visibility::Visible);
+    }
+
     void MainWindow::EndDownloads(winrt::hstring const& status)
     {
         m_downloadJob = nullptr;
@@ -632,7 +902,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         BtnDownload().Content(box_value(winrt::to_hstring(Localization::Get().downloadPlayBtn)));
         BtnDownload().IsEnabled(true);
         PrgDownload().Visibility(Visibility::Collapsed);
-        TxtDownloadStatus().Text(status);
+        SetDownloadStatus(status);
     }
 
     // Starts the job's next video, or finishes the job when there is none left.
@@ -647,6 +917,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
             } else {
                 EndDownloads(winrt::to_hstring((uint64_t)job->succeeded) + L" / " + winrt::to_hstring((uint64_t)total) +
                              winrt::to_hstring(strings.videosDownloaded));
+            }
+            // Show the result, unless the user has moved on to another page meanwhile.
+            if (job->succeeded > 0 && PageAdd().Visibility() == Visibility::Visible) {
+                TxtYoutubeUrl().Text(L"");
+                NavigateTo(NavLibrary());
             }
             return;
         }
@@ -672,11 +947,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
                     PrgDownload().Value(pct * 100.0f);
                     auto& strings = Localization::Get();
                     if (job->stopRequested) {
-                        TxtDownloadStatus().Text(winrt::to_hstring(strings.stoppingDownloads));
+                        SetDownloadStatus(winrt::to_hstring(strings.stoppingDownloads));
                         return;
                     }
                     std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
-                    TxtDownloadStatus().Text(winrt::hstring(position) + winrt::to_hstring(strings.downloading) + winrt::hstring(pctText));
+                    SetDownloadStatus(winrt::hstring(position) + winrt::to_hstring(strings.downloading) + winrt::hstring(pctText));
                 });
                 Sleep(500);
             }
@@ -694,6 +969,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
                             auto& config = Config::ConfigManager::GetInstance().GetConfig();
                             config.lastVideoPath = outPath;
                             Config::ConfigManager::GetInstance().Save();
+                            UpdateActiveCard();
                             PostMessage(App::GetInstance()->GetWallpaperHwnd(), WM_APP_CONFIG_CHANGED, 0, 0);
                         }
                     }
@@ -758,6 +1034,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::CmbLanguage_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
+        if (m_updatingUi || CmbLanguage().SelectedIndex() < 0) return;
         const wchar_t* selected = CmbLanguage().SelectedIndex() == 0 ? L"tr" : L"en";
         // Also raised when the constructor preselects the current language; storing it then
         // would turn "follow the system" into a fixed choice.
@@ -771,6 +1048,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::CmbFps_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
+        if (m_updatingUi || CmbFps().SelectedIndex() < 0) return;
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         int fps = 0; // Maximum (monitor Hz)
         switch (CmbFps().SelectedIndex()) {
@@ -786,9 +1064,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::CmbFitMode_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
+        if (m_updatingUi || CmbFitMode().SelectedIndex() < 0) return;
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         int idx = CmbFitMode().SelectedIndex();
-        if (idx < 0) return;
         config.fitMode = idx; // 0=Fill, 1=Fit, 2=Stretch, 3=Center
         Config::ConfigManager::GetInstance().Save();
         // DX11Renderer::SetFitScale reads config.fitMode live each frame, so the change
@@ -812,6 +1090,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::CmbPlaylistInterval_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
+        if (m_updatingUi || CmbPlaylistInterval().SelectedIndex() < 0) return;
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         int minutes = 30;
         switch (CmbPlaylistInterval().SelectedIndex()) {
@@ -824,34 +1103,40 @@ namespace winrt::WallpaperAnimWinUI::implementation
         Config::ConfigManager::GetInstance().Save();
     }
 
-    // Rebuilds the active-playlist ComboBox from config ("Whole Library" + each playlist)
-    // and reselects the active one. Guarded so it doesn't trigger the selection handler.
+    // Rebuilds the rotation source ("Whole library" + each playlist) and the list of playlists
+    // from config, keeping what is selected. Guarded so it doesn't trigger their handlers.
     void MainWindow::RefreshPlaylistUI()
     {
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         auto& strings = Localization::Get();
 
-        m_suppressPlaylistEvents = true;
+        m_updatingUi = true;
+        const std::wstring shown = SelectedPlaylistName();
         CmbActivePlaylist().Items().Clear();
-        {
-            auto ci = winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem();
-            ci.Content(box_value(winrt::to_hstring(strings.allLibraryItem)));
-            CmbActivePlaylist().Items().Append(ci);
-        }
+        LstPlaylists().Items().Clear();
+        CmbActivePlaylist().Items().Append(box_value(Loc(strings.allLibraryItem)));
+        int shownIdx = config.playlists.empty() ? -1 : 0;
         int selectedIdx = 0;
         for (size_t i = 0; i < config.playlists.size(); ++i) {
-            auto ci = winrt::Microsoft::UI::Xaml::Controls::ComboBoxItem();
-            ci.Content(box_value(winrt::hstring(config.playlists[i].name)));
-            CmbActivePlaylist().Items().Append(ci);
+            const auto name = box_value(hstring(config.playlists[i].name));
+            CmbActivePlaylist().Items().Append(name);
+            LstPlaylists().Items().Append(name);
+            if (config.playlists[i].name == shown) shownIdx = (int)i;
             if (config.playlists[i].name == config.activePlaylist) selectedIdx = (int)(i + 1);
         }
         CmbActivePlaylist().SelectedIndex(selectedIdx);
-        m_suppressPlaylistEvents = false;
+        LstPlaylists().SelectedIndex(shownIdx);
+        m_updatingUi = false;
+
+        const bool none = config.playlists.empty();
+        PanelNoPlaylists().Visibility(none ? Visibility::Visible : Visibility::Collapsed);
+        PanelPlaylists().Visibility(none ? Visibility::Collapsed : Visibility::Visible);
+        ShowSelectedPlaylist();
     }
 
     void MainWindow::CmbActivePlaylist_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
-        if (m_suppressPlaylistEvents) return;
+        if (m_updatingUi) return;
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
         int idx = CmbActivePlaylist().SelectedIndex();
         if (idx <= 0) {
@@ -860,74 +1145,157 @@ namespace winrt::WallpaperAnimWinUI::implementation
             config.activePlaylist = config.playlists[idx - 1].name;
         }
         Config::ConfigManager::GetInstance().Save();
-        RefreshLibrary(); // library cards' +/✓ buttons reflect the newly-selected list
     }
 
-    void MainWindow::BtnCreatePlaylist_Click(IInspectable const&, RoutedEventArgs const&)
+    std::wstring MainWindow::SelectedPlaylistName()
     {
-        std::wstring name = TxtNewPlaylistName().Text().c_str();
-        // Trim surrounding whitespace.
-        size_t b = name.find_first_not_of(L" \t\r\n");
-        size_t e = name.find_last_not_of(L" \t\r\n");
-        name = (b == std::wstring::npos) ? L"" : name.substr(b, e - b + 1);
-        if (name.empty()) return;
+        auto selected = LstPlaylists().SelectedItem();
+        return selected ? std::wstring(unbox_value<hstring>(selected)) : std::wstring();
+    }
 
-        auto& config = Config::ConfigManager::GetInstance().GetConfig();
-        bool exists = false;
-        for (const auto& pl : config.playlists) if (pl.name == name) { exists = true; break; }
-        if (!exists) {
-            Config::Playlist p;
-            p.name = name;
-            config.playlists.push_back(p);
+    // Fills the right half of the playlists panel.
+    void MainWindow::ShowSelectedPlaylist()
+    {
+        const std::wstring name = SelectedPlaylistName();
+        const auto& history = Config::ConfigManager::GetInstance().GetConfig().history;
+        TxtPlaylistName().Text(name);
+        LstPlaylistItems().Items().Clear();
+        if (const Config::Playlist* playlist = FindPlaylist(name)) {
+            for (const auto& path : playlist->paths) {
+                const auto item = std::find_if(history.begin(), history.end(),
+                                               [&](const auto& hi) { return hi.path == path; });
+                LstPlaylistItems().Items().Append(item != history.end()
+                    ? MakeRow(item->name, item->thumbPath)
+                    : MakeRow(std::filesystem::path(path).filename().wstring(), L""));
+            }
         }
-        config.activePlaylist = name; // select it so the user can start adding items
-        Config::ConfigManager::GetInstance().Save();
-
-        TxtNewPlaylistName().Text(L"");
-        RefreshPlaylistUI();
-        RefreshLibrary();
+        const bool empty = LstPlaylistItems().Items().Size() == 0;
+        TxtPlaylistEmpty().Visibility(empty ? Visibility::Visible : Visibility::Collapsed);
+        BtnRemoveFromPlaylist().Visibility(empty ? Visibility::Collapsed : Visibility::Visible);
+        BtnRemoveFromPlaylist().IsEnabled(false);
     }
 
-    void MainWindow::BtnDeletePlaylist_Click(IInspectable const&, RoutedEventArgs const&)
+    void MainWindow::LstPlaylists_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
-        auto& config = Config::ConfigManager::GetInstance().GetConfig();
-        if (config.activePlaylist.empty()) return; // "Whole Library" isn't deletable
-        config.playlists.erase(
-            std::remove_if(config.playlists.begin(), config.playlists.end(),
-                [&](const Config::Playlist& p) { return p.name == config.activePlaylist; }),
-            config.playlists.end());
-        config.activePlaylist = L"";
-        Config::ConfigManager::GetInstance().Save();
-        RefreshPlaylistUI();
-        RefreshLibrary();
+        if (!m_updatingUi) ShowSelectedPlaylist();
     }
 
-    void MainWindow::BtnTogglePlaylistItem_Click(IInspectable const& sender, RoutedEventArgs const&)
+    void MainWindow::LstPlaylistItems_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
-        auto button = sender.as<Button>();
-        std::wstring path = winrt::unbox_value<hstring>(button.Tag()).c_str();
+        BtnRemoveFromPlaylist().IsEnabled(LstPlaylistItems().SelectedItems().Size() > 0);
+    }
+
+    // Creates the playlist unless the name is taken, and selects it either way.
+    void MainWindow::CreatePlaylist(std::wstring const& name)
+    {
+        if (!FindPlaylist(name)) {
+            Config::Playlist playlist;
+            playlist.name = name;
+            Config::ConfigManager::GetInstance().GetConfig().playlists.push_back(playlist);
+            Config::ConfigManager::GetInstance().Save();
+            RefreshPlaylistUI();
+        }
+        const auto& playlists = Config::ConfigManager::GetInstance().GetConfig().playlists;
+        for (size_t i = 0; i < playlists.size(); ++i) {
+            if (playlists[i].name == name) LstPlaylists().SelectedIndex((int32_t)i);
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::BtnCreatePlaylist_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto lifetime = get_strong();
+        const std::wstring name{ co_await AskPlaylistName() };
+        if (!name.empty()) CreatePlaylist(name);
+    }
+
+    winrt::fire_and_forget MainWindow::BtnDeletePlaylist_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto lifetime = get_strong();
+        auto& strings = Localization::Get();
+        const std::wstring name = SelectedPlaylistName();
+        if (name.empty()) co_return;
+        if (!co_await Confirm(Loc(strings.deletePlaylistTitle), LocFormat(strings.deletePlaylistConfirm, name),
+                              Loc(strings.deleteBtn))) co_return;
 
         auto& config = Config::ConfigManager::GetInstance().GetConfig();
-        if (config.activePlaylist.empty()) return;
-        for (auto& pl : config.playlists) {
-            if (pl.name == config.activePlaylist) {
-                auto it = std::find(pl.paths.begin(), pl.paths.end(), path);
-                if (it != pl.paths.end()) pl.paths.erase(it); // toggle off
-                else pl.paths.push_back(path);                 // toggle on
-                break;
+        std::erase_if(config.playlists, [&](const Config::Playlist& p) { return p.name == name; });
+        if (config.activePlaylist == name) config.activePlaylist.clear(); // back to the whole library
+        Config::ConfigManager::GetInstance().Save();
+        RefreshPlaylistUI();
+    }
+
+    // Lets the user tick library wallpapers that are not in the selected playlist yet.
+    winrt::fire_and_forget MainWindow::BtnAddToPlaylist_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto lifetime = get_strong();
+        auto& strings = Localization::Get();
+        const std::wstring name = SelectedPlaylistName();
+        const Config::Playlist* playlist = FindPlaylist(name);
+        if (!playlist) co_return;
+
+        std::vector<std::wstring> offered;
+        ListView list;
+        list.SelectionMode(ListViewSelectionMode::Multiple);
+        list.MaxHeight(360);
+        for (const auto& item : Config::ConfigManager::GetInstance().GetConfig().history) {
+            if (Contains(*playlist, item.path)) continue;
+            offered.push_back(item.path);
+            list.Items().Append(MakeRow(item.name, item.thumbPath));
+        }
+
+        StackPanel panel;
+        panel.Spacing(12);
+        TextBlock prompt;
+        prompt.Text(Loc(offered.empty() ? strings.nothingToAdd : strings.pickWallpapers));
+        prompt.TextWrapping(TextWrapping::Wrap);
+        panel.Children().Append(prompt);
+        panel.Children().Append(list);
+
+        ContentDialog dialog;
+        dialog.XamlRoot(this->Content().XamlRoot());
+        dialog.Title(box_value(hstring(name)));
+        dialog.Content(panel);
+        dialog.PrimaryButtonText(Loc(strings.addBtn));
+        dialog.CloseButtonText(Loc(strings.cancelBtn));
+        dialog.DefaultButton(ContentDialogButton::Primary);
+        dialog.IsPrimaryButtonEnabled(false);
+        // Weak: the list belongs to the dialog, so a strong reference back would leak both.
+        list.SelectionChanged([weakDialog = make_weak(dialog)](IInspectable const& sender, SelectionChangedEventArgs const&) {
+            if (auto d = weakDialog.get()) d.IsPrimaryButtonEnabled(sender.as<ListView>().SelectedItems().Size() > 0);
+        });
+
+        try {
+            if (co_await dialog.ShowAsync() != ContentDialogResult::Primary) co_return;
+        } catch (winrt::hresult_error const&) {
+            co_return; // another dialog is open
+        }
+
+        // Looked up again: the config may have changed while the dialog was open.
+        Config::Playlist* target = FindPlaylist(name);
+        if (!target) co_return;
+        for (const auto& range : list.SelectedRanges()) {
+            for (int32_t i = range.FirstIndex(); i <= range.LastIndex(); ++i) {
+                if (!Contains(*target, offered[i])) target->paths.push_back(offered[i]);
             }
         }
         Config::ConfigManager::GetInstance().Save();
-        RefreshLibrary(); // flip this card's +/✓ icon
+        ShowSelectedPlaylist();
     }
 
-    // Fills the single "%s" of a localized string.
-    static winrt::hstring FormatVersion(const char* format, const std::string& version)
+    void MainWindow::BtnRemoveFromPlaylist_Click(IInspectable const&, RoutedEventArgs const&)
     {
-        std::string text = format;
-        auto pos = text.find("%s");
-        if (pos != std::string::npos) text.replace(pos, 2, version);
-        return winrt::to_hstring(text);
+        Config::Playlist* playlist = FindPlaylist(SelectedPlaylistName());
+        if (!playlist) return;
+        // The rows are in playlist order.
+        std::vector<std::wstring> removed;
+        for (const auto& range : LstPlaylistItems().SelectedRanges()) {
+            for (int32_t i = range.FirstIndex(); i <= range.LastIndex(); ++i) {
+                if (i < (int32_t)playlist->paths.size()) removed.push_back(playlist->paths[i]);
+            }
+        }
+        for (const auto& path : removed) std::erase(playlist->paths, path);
+        Config::ConfigManager::GetInstance().Save();
+        ShowSelectedPlaylist();
     }
 
     void MainWindow::TglAutoUpdate_Toggled(IInspectable const&, RoutedEventArgs const&)
@@ -949,7 +1317,6 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
     void MainWindow::SetUpdateStatus(winrt::hstring const& text)
     {
-        TxtUpdateStatus().Visibility(Visibility::Visible);
         TxtUpdateStatus().Text(text);
     }
 
@@ -1009,14 +1376,14 @@ namespace winrt::WallpaperAnimWinUI::implementation
         m_availableUpdate = info;
         if (!info.hasUpdate) {
             HideUpdateBar();
-            if (manual) SetUpdateStatus(FormatVersion(strings.usingLatestVersion, "v" APP_VERSION_STRING));
+            if (manual) SetUpdateStatus(LocFormat(strings.usingLatestVersion, L"v" APP_VERSION_STRING_W));
             return;
         }
 
         // An explicit check always answers; the daily one respects "skip this version".
         if (!manual && config.skippedUpdateVersion == info.version) return;
 
-        auto notice = FormatVersion(strings.newVersionAvailable, info.version);
+        auto notice = LocFormat(strings.newVersionAvailable, Utf8ToWide(info.version));
         SetUpdateStatus(notice);
         BarUpdate().Message(notice);
         ShowUpdateBar(true);
@@ -1040,7 +1407,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
             StackPanel panel;
             panel.Spacing(12);
             TextBlock body;
-            body.Text(FormatVersion(strings.newVersionAvailable, version) + L"\nv" APP_VERSION_STRING_W L" \u2192 " +
+            body.Text(LocFormat(strings.newVersionAvailable, Utf8ToWide(version)) + L"\nv" APP_VERSION_STRING_W L" \u2192 " +
                       winrt::to_hstring(version) + L"\n\n" +
                       winrt::to_hstring(strings.updateInstallDesc));
             body.TextWrapping(TextWrapping::Wrap);

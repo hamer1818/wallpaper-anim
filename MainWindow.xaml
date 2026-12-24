@@ -7,207 +7,438 @@
     mc:Ignorable="d"
     Title="WallpaperAnim">
 
-    <Grid Background="#1E1E1E">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="220"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
+    <!-- All text is set by MainWindow::LoadLocalization. Colours come from theme resources
+         only, so the window follows the system's light/dark mode and accent colour. -->
+    <Grid x:Name="RootGrid" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.Resources>
+            <Style x:Key="PageTitle" TargetType="TextBlock" BasedOn="{StaticResource TitleTextBlockStyle}"/>
+            <Style x:Key="PageSubtitle" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Style>
+            <Style x:Key="SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource BodyStrongTextBlockStyle}">
+                <Setter Property="Margin" Value="0,16,0,0"/>
+            </Style>
+            <Style x:Key="RowDescription" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+            </Style>
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="8"/>
+            </Style>
+            <Style x:Key="SettingRow" TargetType="Grid">
+                <Setter Property="Padding" Value="16,12"/>
+                <Setter Property="MinHeight" Value="60"/>
+                <Setter Property="ColumnSpacing" Value="24"/>
+            </Style>
+            <Style x:Key="RowDivider" TargetType="Border">
+                <Setter Property="Height" Value="1"/>
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}"/>
+            </Style>
+            <Style x:Key="RowSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+                <Setter Property="OnContent" Value=""/>
+                <Setter Property="OffContent" Value=""/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style x:Key="RowCombo" TargetType="ComboBox" BasedOn="{StaticResource DefaultComboBoxStyle}">
+                <Setter Property="Width" Value="230"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="40"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-        <!-- Sidebar Navigation -->
-        <Border Grid.Column="0" Background="#2D2D30" BorderBrush="#3E3E42" BorderThickness="0,0,1,0">
-            <Grid Padding="12,40,12,12">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <StackPanel Grid.Row="0" Spacing="8" Margin="0,0,0,24">
-                    <TextBlock Text="WallpaperAnim" FontSize="20" FontWeight="Bold" Foreground="White"/>
-                    <!-- Design-time placeholder only; set at runtime from version.h (APP_VERSION_STRING_W). -->
-                    <TextBlock x:Name="TxtAppVersion" Text="v1.4.6" FontSize="12" Foreground="#AAAAAA"/>
-                </StackPanel>
-
-                <StackPanel Grid.Row="1" Spacing="4">
-                    <Button x:Name="BtnLibrary" Click="Tab_Click" Tag="library" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="12,8">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <SymbolIcon Symbol="Pictures" Foreground="White"/>
-                            <TextBlock x:Name="TxtTabLibrary" Text="Kütüphane" Foreground="White"/>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="BtnAdd" Click="Tab_Click" Tag="add" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="12,8">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <SymbolIcon Symbol="Add" Foreground="White"/>
-                            <TextBlock x:Name="TxtTabAdd" Text="Duvar Kağıdı Ekle" Foreground="White"/>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="BtnSettings" Click="Tab_Click" Tag="settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="12,8">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <SymbolIcon Symbol="Setting" Foreground="White"/>
-                            <TextBlock x:Name="TxtTabSettings" Text="Ayarlar" Foreground="White"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </Grid>
-        </Border>
-
-        <!-- Content Area -->
-        <Grid Grid.Column="1" Padding="24">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
-
-            <!-- Update notice, above whichever tab is open. Collapsed (not just closed) while
-                 idle so its margin takes no space. -->
-            <InfoBar x:Name="BarUpdate" Grid.Row="0" Visibility="Collapsed" IsOpen="False" Severity="Informational" RequestedTheme="Dark" Margin="0,0,0,16">
-                <InfoBar.ActionButton>
-                    <Button x:Name="BtnUpdateDetails" Content="Ayrıntılar" Click="BtnUpdateDetails_Click"/>
-                </InfoBar.ActionButton>
-            </InfoBar>
-            
-            <!-- Tab 1: Kütüphane -->
-            <Grid x:Name="GridLibrary" Grid.Row="1" Visibility="Visible">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <TextBlock x:Name="TxtLibraryHeader" Grid.Row="0" Text="Kütüphane" FontSize="24" FontWeight="SemiBold" Foreground="White" Margin="0,0,0,16"/>
-
-                <ScrollViewer Grid.Row="1">
-                    <GridView x:Name="LibraryGridView" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick">
-                        <!-- Items are generated dynamically in MainWindow.xaml.cpp -->
-                    </GridView>
-                </ScrollViewer>
-            </Grid>
-
-            <!-- Tab 2: Duvar Kağıdı Ekle -->
-            <Grid x:Name="GridAdd" Grid.Row="1" Visibility="Collapsed">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <TextBlock x:Name="TxtAddHeader" Grid.Row="0" Text="Duvar Kağıdı Ekle" FontSize="24" FontWeight="SemiBold" Foreground="White" Margin="0,0,0,24"/>
-
-                <StackPanel Grid.Row="1" Spacing="24" MaxWidth="600" HorizontalAlignment="Left">
-                    <!-- Local File Option -->
-                    <Border BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="8" Padding="16" Background="#2D2D30">
-                        <StackPanel Spacing="12">
-                            <TextBlock x:Name="TxtLocalTitle" Text="Dosya Seç" FontSize="16" FontWeight="SemiBold" Foreground="White"/>
-                            <TextBlock x:Name="TxtLocalDesc" Text="Bilgisayarınızdan video (.mp4, .avi, .mkv), GIF veya HLSL gölgelendirici dosyası seçin." Foreground="#CCCCCC"/>
-                            <Button x:Name="BtnBrowse" Content="Gözat" Click="BtnBrowse_Click" Background="#0078D4" Foreground="White"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- YouTube Option -->
-                    <Border BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="8" Padding="16" Background="#2D2D30">
-                        <StackPanel Spacing="12">
-                            <TextBlock x:Name="TxtYoutubeTitle" Text="YouTube'dan İndir" FontSize="16" FontWeight="SemiBold" Foreground="White"/>
-                            <TextBox x:Name="TxtYoutubeUrl" PlaceholderText="YouTube video bağlantısını yapıştırın (ör. https://www.youtube.com/watch?...)" Background="#1E1E1E" Foreground="White"/>
-                            <Button x:Name="BtnDownload" Content="İndir ve Duvar Kağıdı Yap" Click="BtnDownload_Click" Background="#0078D4" Foreground="White"/>
-                            <ProgressBar x:Name="PrgDownload" Visibility="Collapsed" Minimum="0" Maximum="100" Value="0" ShowError="False" IsIndeterminate="False"/>
-                            <TextBlock x:Name="TxtDownloadStatus" Visibility="Collapsed" Foreground="#AAAAAA"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Grid>
-
-            <!-- Tab 3: Ayarlar -->
-            <Grid x:Name="GridSettings" Grid.Row="1" Visibility="Collapsed">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <TextBlock x:Name="TxtSettingsHeader" Grid.Row="0" Text="Ayarlar" FontSize="24" FontWeight="SemiBold" Foreground="White" Margin="0,0,0,24"/>
-
-                <ScrollViewer Grid.Row="1">
-                    <StackPanel Spacing="20" MaxWidth="600" HorizontalAlignment="Left">
-                        <StackPanel Spacing="4">
-                            <ToggleSwitch x:Name="TglBattery" Header="Pil Gücünde Oynatmayı Duraklat" Toggled="TglBattery_Toggled" Foreground="White"/>
-                            <TextBlock x:Name="TxtTglBatteryDesc" Text="Cihaz pildeyken CPU/GPU tasarrufu için duvar kağıdını duraklatır." FontSize="12" Foreground="#AAAAAA"/>
-                        </StackPanel>
-
-                        <StackPanel Spacing="4">
-                            <ToggleSwitch x:Name="TglFullscreen" Header="Tam Ekranda Oynatmayı Duraklat" Toggled="TglFullscreen_Toggled" Foreground="White"/>
-                            <TextBlock x:Name="TxtTglFullscreenDesc" Text="Başka bir uygulama tam ekran olduğunda duvar kağıdını duraklatır." FontSize="12" Foreground="#AAAAAA"/>
-                        </StackPanel>
-
-                        <StackPanel Spacing="4">
-                            <ToggleSwitch x:Name="TglStartup" Header="Windows Başlangıcında Çalıştır" Toggled="TglStartup_Toggled" Foreground="White"/>
-                            <TextBlock x:Name="TxtTglStartupDesc" Text="Bilgisayar açıldığında uygulamayı otomatik başlatır." FontSize="12" Foreground="#AAAAAA"/>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <TextBlock x:Name="TxtFpsLabel" Text="Maks. FPS" FontWeight="SemiBold" Foreground="White"/>
-                            <ComboBox x:Name="CmbFps" Width="240" SelectionChanged="CmbFps_SelectionChanged" Background="#1E1E1E" Foreground="White">
-                                <ComboBoxItem Content="Maksimum (Ekran Hz) — Akıcı"/>
-                                <ComboBoxItem Content="60 FPS"/>
-                                <ComboBoxItem Content="30 FPS"/>
-                            </ComboBox>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <TextBlock x:Name="TxtFitModeLabel" Text="Sığdırma Modu" FontWeight="SemiBold" Foreground="White"/>
-                            <ComboBox x:Name="CmbFitMode" Width="240" SelectionChanged="CmbFitMode_SelectionChanged" Background="#1E1E1E" Foreground="White">
-                                <ComboBoxItem Content="Doldur (kırp)"/>
-                                <ComboBoxItem Content="Sığdır (kenar boşluğu)"/>
-                                <ComboBoxItem Content="Uzat"/>
-                                <ComboBoxItem Content="Ortala"/>
-                            </ComboBox>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <ToggleSwitch x:Name="TglPlaylist" Header="Duvar Kağıtlarını Otomatik Değiştir" Toggled="TglPlaylist_Toggled" Foreground="White"/>
-                            <TextBlock x:Name="TxtPlaylistDesc" Text="Kütüphanedeki duvar kağıtlarını belirli aralıklarla sırayla değiştirir." FontSize="12" Foreground="#AAAAAA"/>
-                            <ToggleSwitch x:Name="TglShuffle" Header="Karıştır" Toggled="TglShuffle_Toggled" Foreground="White"/>
-                            <TextBlock x:Name="TxtPlaylistIntervalLabel" Text="Değiştirme Aralığı" FontWeight="SemiBold" Foreground="White"/>
-                            <ComboBox x:Name="CmbPlaylistInterval" Width="240" SelectionChanged="CmbPlaylistInterval_SelectionChanged" Background="#1E1E1E" Foreground="White">
-                                <ComboBoxItem Content="5 dakika"/>
-                                <ComboBoxItem Content="15 dakika"/>
-                                <ComboBoxItem Content="30 dakika"/>
-                                <ComboBoxItem Content="60 dakika"/>
-                            </ComboBox>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <TextBlock x:Name="TxtPlaylistsHeader" Text="Oynatma Listeleri" FontWeight="SemiBold" Foreground="White"/>
-                            <TextBlock x:Name="TxtActivePlaylistLabel" Text="Aktif Liste (döngü bunu kullanır)" FontSize="12" Foreground="#AAAAAA"/>
-                            <ComboBox x:Name="CmbActivePlaylist" Width="240" SelectionChanged="CmbActivePlaylist_SelectionChanged" Background="#1E1E1E" Foreground="White"/>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBox x:Name="TxtNewPlaylistName" Width="150" PlaceholderText="Yeni liste adı" Background="#1E1E1E" Foreground="White"/>
-                                <Button x:Name="BtnCreatePlaylist" Content="Oluştur" Click="BtnCreatePlaylist_Click" Background="#0078D4" Foreground="White"/>
-                                <Button x:Name="BtnDeletePlaylist" Content="Sil" Click="BtnDeletePlaylist_Click" Background="#3E3E42" Foreground="White"/>
-                            </StackPanel>
-                            <TextBlock x:Name="TxtPlaylistHint" Text="Bir liste seçip Kütüphane'de kartların '+' düğmesiyle wallpaper ekleyin." FontSize="12" Foreground="#AAAAAA" TextWrapping="Wrap"/>
-                        </StackPanel>
-
-                        <StackPanel Spacing="8">
-                            <TextBlock x:Name="TxtLanguageLabel" Text="Dil (Language)" FontWeight="SemiBold" Foreground="White"/>
-                            <ComboBox x:Name="CmbLanguage" Width="200" SelectionChanged="CmbLanguage_SelectionChanged" Background="#1E1E1E" Foreground="White">
-                                <ComboBoxItem Content="Türkçe"/>
-                                <ComboBoxItem Content="English"/>
-                            </ComboBox>
-                        </StackPanel>
-
-                        <Border BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="8" Padding="16" Background="#2D2D30" Margin="0,20,0,0">
-                            <StackPanel Spacing="12">
-                                <TextBlock x:Name="TxtUpdateHeader" Text="Uygulama Güncellemesi" FontSize="16" FontWeight="SemiBold" Foreground="White"/>
-                                <Button x:Name="BtnUpdate" Content="Güncellemeleri Kontrol Et" Click="BtnUpdate_Click" Background="#0078D4" Foreground="White"/>
-                                <ProgressBar x:Name="PrgUpdate" Visibility="Collapsed" Minimum="0" Maximum="100" Value="0"/>
-                                <TextBlock x:Name="TxtUpdateStatus" Visibility="Collapsed" Foreground="#AAAAAA" TextWrapping="Wrap"/>
-                                <ToggleSwitch x:Name="TglAutoUpdate" Header="Yeni Sürümleri Otomatik Kontrol Et" Toggled="TglAutoUpdate_Toggled" Foreground="White"/>
-                                <TextBlock x:Name="TxtTglAutoUpdateDesc" Text="Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez." FontSize="12" Foreground="#AAAAAA" TextWrapping="Wrap"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </Grid>
-
+        <!-- Drag area; the system draws the window buttons on its right end. -->
+        <Grid x:Name="AppTitleBar" Background="Transparent">
+            <TextBlock Text="WallpaperAnim" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Margin="16,0,0,0"/>
         </Grid>
+
+        <!-- Shrinks to an icon strip in a narrow window. -->
+        <NavigationView x:Name="Nav" Grid.Row="1" SelectionChanged="Nav_SelectionChanged"
+                            PaneDisplayMode="Auto" CompactModeThresholdWidth="0" ExpandedModeThresholdWidth="860" OpenPaneLength="232"
+                            IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavLibrary" Tag="library" Icon="Pictures"/>
+                <NavigationViewItem x:Name="NavAdd" Tag="add" Icon="Add"/>
+                <NavigationViewItem x:Name="NavPlaylists" Tag="playlists" Icon="List"/>
+            </NavigationView.MenuItems>
+            <NavigationView.FooterMenuItems>
+                <NavigationViewItem x:Name="NavSettings" Tag="settings" Icon="Setting"/>
+                <NavigationViewItem x:Name="NavAbout" Tag="about">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE946;"/>
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.FooterMenuItems>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Update notice, above whichever page is open. Collapsed (not just closed) while
+                     idle so its margin takes no space. -->
+                <InfoBar x:Name="BarUpdate" Grid.Row="0" Visibility="Collapsed" IsOpen="False" Severity="Informational" Margin="32,16,32,0">
+                    <InfoBar.ActionButton>
+                        <Button x:Name="BtnUpdateDetails" Click="BtnUpdateDetails_Click"/>
+                    </InfoBar.ActionButton>
+                </InfoBar>
+
+                <!-- Library -->
+                <Grid x:Name="PageLibrary" Grid.Row="1" Padding="32,24,16,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="0,0,16,16" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="TxtLibraryHeader" Style="{StaticResource PageTitle}"/>
+                            <TextBlock x:Name="TxtLibraryHint" Style="{StaticResource PageSubtitle}"/>
+                        </StackPanel>
+                        <Button x:Name="BtnGoToAdd" Style="{StaticResource AccentButtonStyle}" Grid.Column="1" VerticalAlignment="Center" Click="BtnGoToAdd_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                                <TextBlock x:Name="TxtGoToAdd"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <!-- Cards are created in MainWindow::RefreshLibrary. The negative margin lines
+                         them up with the title: each item container has a 4 px margin. -->
+                    <GridView x:Name="LibraryGridView" Grid.Row="1" Margin="-4,0,0,0" Padding="0,0,12,24" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick"/>
+                    <StackPanel x:Name="PanelLibraryEmpty" Grid.Row="1" Visibility="Collapsed" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,16,80">
+                        <TextBlock x:Name="TxtLibraryEmptyTitle" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center"/>
+                        <TextBlock x:Name="TxtLibraryEmptyDesc" Style="{StaticResource PageSubtitle}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Add wallpaper -->
+                <ScrollViewer x:Name="PageAdd" Grid.Row="1" Visibility="Collapsed">
+                    <Grid Padding="32,24,32,32">
+                        <Grid.ColumnDefinitions>
+                            <!-- Long rows are hard to follow from label to control. -->
+                            <ColumnDefinition Width="*" MaxWidth="820"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="8">
+                            <StackPanel Spacing="4" Margin="0,0,0,12">
+                                <TextBlock x:Name="TxtAddHeader" Style="{StaticResource PageTitle}"/>
+                                <TextBlock x:Name="TxtAddSubtitle" Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                            <Border Style="{StaticResource Card}" Padding="20">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="TxtLocalTitle" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                    <TextBlock x:Name="TxtLocalDesc" Style="{StaticResource RowDescription}"/>
+                                    <Button x:Name="BtnBrowse" Style="{StaticResource AccentButtonStyle}" Margin="0,12,0,0" Click="BtnBrowse_Click">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE8B7;" FontSize="14"/>
+                                            <TextBlock x:Name="TxtBrowse"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Padding="20">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="TxtYoutubeTitle" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                                    <TextBlock x:Name="TxtYoutubeDesc" Style="{StaticResource RowDescription}"/>
+                                    <Grid Margin="0,12,0,0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="TxtYoutubeUrl"/>
+                                        <Button x:Name="BtnDownload" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="BtnDownload_Click"/>
+                                    </Grid>
+                                    <ProgressBar x:Name="PrgDownload" Visibility="Collapsed" Minimum="0" Maximum="100" Margin="0,12,0,0"/>
+                                    <TextBlock x:Name="TxtDownloadStatus" Visibility="Collapsed" Style="{StaticResource RowDescription}" Margin="0,8,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Playlists and automatic rotation -->
+                <ScrollViewer x:Name="PagePlaylists" Grid.Row="1" Visibility="Collapsed">
+                    <Grid Padding="32,24,32,32">
+                        <Grid.ColumnDefinitions>
+                            <!-- Long rows are hard to follow from label to control. -->
+                            <ColumnDefinition Width="*" MaxWidth="820"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="8">
+                            <StackPanel Spacing="4" Margin="0,0,0,12">
+                                <TextBlock x:Name="TxtPlaylistsPageHeader" Style="{StaticResource PageTitle}"/>
+                                <TextBlock x:Name="TxtPlaylistDesc" Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtPlaylistTitle" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglPlaylist" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglPlaylist_Toggled"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtActivePlaylistLabel" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtPlaylistHint" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="CmbActivePlaylist" Grid.Column="1" Style="{StaticResource RowCombo}" SelectionChanged="CmbActivePlaylist_SelectionChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtPlaylistIntervalLabel" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="CmbPlaylistInterval" Grid.Column="1" Style="{StaticResource RowCombo}" SelectionChanged="CmbPlaylistInterval_SelectionChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtShuffle" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglShuffle" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglShuffle_Toggled"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Grid Margin="0,20,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="TxtPlaylistsHeader" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center"/>
+                                <Button x:Name="BtnCreatePlaylist" Grid.Column="1" Click="BtnCreatePlaylist_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                                        <TextBlock x:Name="TxtCreatePlaylist"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <Border x:Name="PanelNoPlaylists" Style="{StaticResource Card}" Padding="20">
+                                <TextBlock x:Name="TxtNoPlaylists" Style="{StaticResource RowDescription}"/>
+                            </Border>
+                            <!-- Lists on the left, the wallpapers of the selected one on the right. -->
+                            <Border x:Name="PanelPlaylists" Style="{StaticResource Card}" Padding="8">
+                                <Grid ColumnSpacing="16" MinHeight="240">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="200"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ListView x:Name="LstPlaylists" SelectionMode="Single" MaxHeight="360" SelectionChanged="LstPlaylists_SelectionChanged"/>
+                                    <Grid Grid.Column="1" RowSpacing="8" Padding="0,4,8,4">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="TxtPlaylistName" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                            <Button x:Name="BtnAddToPlaylist" Grid.Column="1" Click="BtnAddToPlaylist_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                                                    <TextBlock x:Name="TxtAddToPlaylist"/>
+                                                </StackPanel>
+                                            </Button>
+                                            <Button x:Name="BtnDeletePlaylist" Grid.Column="2" Height="32" Click="BtnDeletePlaylist_Click">
+                                                <FontIcon Glyph="&#xE74D;" FontSize="14"/>
+                                            </Button>
+                                        </Grid>
+                                        <TextBlock x:Name="TxtPlaylistEmpty" Grid.Row="1" Style="{StaticResource RowDescription}"/>
+                                        <ListView x:Name="LstPlaylistItems" Grid.Row="1" SelectionMode="Extended" MaxHeight="320" SelectionChanged="LstPlaylistItems_SelectionChanged"/>
+                                        <Button x:Name="BtnRemoveFromPlaylist" Grid.Row="2" IsEnabled="False" Click="BtnRemoveFromPlaylist_Click"/>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- Settings -->
+                <ScrollViewer x:Name="PageSettings" Grid.Row="1" Visibility="Collapsed">
+                    <Grid Padding="32,24,32,32">
+                        <Grid.ColumnDefinitions>
+                            <!-- Long rows are hard to follow from label to control. -->
+                            <ColumnDefinition Width="*" MaxWidth="820"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="8">
+                            <StackPanel Spacing="4" Margin="0,0,0,12">
+                                <TextBlock x:Name="TxtSettingsHeader" Style="{StaticResource PageTitle}"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TxtSectionPlayback" Style="{StaticResource SectionTitle}"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtFitModeLabel" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtFitModeDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="CmbFitMode" Grid.Column="1" Style="{StaticResource RowCombo}" SelectionChanged="CmbFitMode_SelectionChanged"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtFpsLabel" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtFpsDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="CmbFps" Grid.Column="1" Style="{StaticResource RowCombo}" SelectionChanged="CmbFps_SelectionChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="TxtSectionPower" Style="{StaticResource SectionTitle}"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtTglFullscreen" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtTglFullscreenDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglFullscreen" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglFullscreen_Toggled"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtTglBattery" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtTglBatteryDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglBattery" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglBattery_Toggled"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="TxtSectionGeneral" Style="{StaticResource SectionTitle}"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtTglStartup" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtTglStartupDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglStartup" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglStartup_Toggled"/>
+                                    </Grid>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtLanguageLabel" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="CmbLanguage" Grid.Column="1" Style="{StaticResource RowCombo}" SelectionChanged="CmbLanguage_SelectionChanged"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+
+                <!-- About and updates -->
+                <ScrollViewer x:Name="PageAbout" Grid.Row="1" Visibility="Collapsed">
+                    <Grid Padding="32,24,32,32">
+                        <Grid.ColumnDefinitions>
+                            <!-- Long rows are hard to follow from label to control. -->
+                            <ColumnDefinition Width="*" MaxWidth="820"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="8">
+                            <StackPanel Spacing="4" Margin="0,0,0,12">
+                                <TextBlock x:Name="TxtAboutHeader" Style="{StaticResource PageTitle}"/>
+                            </StackPanel>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtAppVersion" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtAboutBody" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <HyperlinkButton x:Name="LnkProject" Grid.Column="1" VerticalAlignment="Center" NavigateUri="https://github.com/hamer1818/wallpaper-anim"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="TxtUpdateHeader" Style="{StaticResource SectionTitle}"/>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtUpdateRow" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtUpdateStatus" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <Button x:Name="BtnUpdate" Grid.Column="1" VerticalAlignment="Center" Click="BtnUpdate_Click"/>
+                                    </Grid>
+                                    <ProgressBar x:Name="PrgUpdate" Visibility="Collapsed" Minimum="0" Maximum="100" Margin="16,0,16,12"/>
+                                    <Border Style="{StaticResource RowDivider}"/>
+                                    <Grid Style="{StaticResource SettingRow}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock x:Name="TxtTglAutoUpdate" TextWrapping="Wrap"/>
+                                            <TextBlock x:Name="TxtTglAutoUpdateDesc" Style="{StaticResource RowDescription}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="TglAutoUpdate" Grid.Column="1" Style="{StaticResource RowSwitch}" Toggled="TglAutoUpdate_Toggled"/>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
+        </NavigationView>
     </Grid>
 </Window>
