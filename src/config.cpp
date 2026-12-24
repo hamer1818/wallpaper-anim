@@ -76,6 +76,8 @@ namespace Config {
                 m_config.isFirstRun = j.value("isFirstRun", true);
                 m_config.hideMinimizeWarning = j.value("hideMinimizeWarning", false);
                 m_config.lastUpdateCheck = j.value("lastUpdateCheck", (int64_t)0);
+                m_config.autoUpdateCheck = j.value("autoUpdateCheck", true);
+                m_config.skippedUpdateVersion = j.value("skippedUpdateVersion", "");
                 if (j.contains("language")) m_config.language = s2ws(j["language"].get<std::string>());
 
                 if (j.contains("history") && j["history"].is_array()) {
@@ -133,6 +135,8 @@ namespace Config {
         j["isFirstRun"] = m_config.isFirstRun;
         j["hideMinimizeWarning"] = m_config.hideMinimizeWarning;
         j["lastUpdateCheck"] = m_config.lastUpdateCheck;
+        j["autoUpdateCheck"] = m_config.autoUpdateCheck;
+        j["skippedUpdateVersion"] = m_config.skippedUpdateVersion;
         j["language"] = ws2s(m_config.language);
 
         json historyArray = json::array();

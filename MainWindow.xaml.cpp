@@ -22,6 +22,7 @@
 #include <microsoft.ui.xaml.window.h>
 #include <filesystem>
 #include <algorithm>
+#include <ctime>
 
 void LogApp(const std::string& msg);
 
@@ -101,6 +102,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
         }
         CmbPlaylistInterval().SelectedIndex(intervalIdx);
 
+        TglAutoUpdate().IsOn(config.autoUpdateCheck);
+
         LogApp("MainWindow: Setting language selector");
         if (config.language == L"en") CmbLanguage().SelectedIndex(1);
         else CmbLanguage().SelectedIndex(0);
@@ -121,6 +124,18 @@ namespace winrt::WallpaperAnimWinUI::implementation
             SendMessage(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)hIcon);
             LogApp("MainWindow: Window icon set via WM_SETICON");
         }
+
+        BarUpdate().Closed([this](auto&&, auto&&) { HideUpdateBar(); });
+
+        // Polled hourly, so an instance left running for weeks (or started offline) still
+        // gets its daily check. The first look comes shortly after startup.
+        m_updateTimer = this->DispatcherQueue().CreateTimer();
+        m_updateTimer.Interval(std::chrono::seconds(10));
+        m_updateTimer.Tick([this](auto&&, auto&&) {
+            m_updateTimer.Interval(std::chrono::hours(1));
+            AutoCheckForUpdate();
+        });
+        m_updateTimer.Start();
     }
 
     void MainWindow::OnAppWindowClosing(winrt::Microsoft::UI::Windowing::AppWindow const& sender, winrt::Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args)
@@ -229,7 +244,10 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         // Update UI
         TxtUpdateHeader().Text(winrt::to_hstring(strings.checkUpdate));
-        BtnUpdate().Content(box_value(winrt::to_hstring(strings.checkUpdate)));
+        BtnUpdate().Content(box_value(winrt::to_hstring(strings.updateBtn)));
+        BtnUpdateDetails().Content(box_value(winrt::to_hstring(strings.updateDetailsBtn)));
+        TglAutoUpdate().Header(box_value(winrt::to_hstring(strings.autoUpdateLabel)));
+        TxtTglAutoUpdateDesc().Text(winrt::to_hstring(strings.autoUpdateDesc));
 
         // Repopulate the playlist selector (its "Whole Library" entry is localized).
         RefreshPlaylistUI();
@@ -740,60 +758,205 @@ namespace winrt::WallpaperAnimWinUI::implementation
         RefreshLibrary(); // flip this card's +/✓ icon
     }
 
+    // Fills the single "%s" of a localized string.
+    static winrt::hstring FormatVersion(const char* format, const std::string& version)
+    {
+        std::string text = format;
+        auto pos = text.find("%s");
+        if (pos != std::string::npos) text.replace(pos, 2, version);
+        return winrt::to_hstring(text);
+    }
+
+    void MainWindow::TglAutoUpdate_Toggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        config.autoUpdateCheck = TglAutoUpdate().IsOn();
+        Config::ConfigManager::GetInstance().Save();
+    }
+
     void MainWindow::BtnUpdate_Click(IInspectable const&, RoutedEventArgs const&)
     {
-        if (m_isUpdating) return;
+        StartUpdateCheck(true);
+    }
 
+    void MainWindow::BtnUpdateDetails_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ShowUpdateDialog();
+    }
+
+    void MainWindow::SetUpdateStatus(winrt::hstring const& text)
+    {
+        TxtUpdateStatus().Visibility(Visibility::Visible);
+        TxtUpdateStatus().Text(text);
+    }
+
+    void MainWindow::ShowUpdateBar(bool closable)
+    {
+        BtnUpdateDetails().Visibility(closable ? Visibility::Visible : Visibility::Collapsed);
+        BarUpdate().IsClosable(closable);
+        BarUpdate().Visibility(Visibility::Visible);
+        BarUpdate().IsOpen(true);
+    }
+
+    void MainWindow::HideUpdateBar()
+    {
+        BarUpdate().IsOpen(false);
+        BarUpdate().Visibility(Visibility::Collapsed);
+    }
+
+    void MainWindow::AutoCheckForUpdate()
+    {
+        const auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        if (!config.autoUpdateCheck) return;
+        // A timestamp in the future (clock was wrong once) must not disable checks for good.
+        const int64_t elapsed = (int64_t)std::time(nullptr) - config.lastUpdateCheck;
+        if (elapsed >= 0 && elapsed < 24 * 60 * 60) return;
+        StartUpdateCheck(false);
+    }
+
+    void MainWindow::StartUpdateCheck(bool manual)
+    {
+        if (m_isUpdating) return;
         m_isUpdating = true;
         BtnUpdate().IsEnabled(false);
-        PrgUpdate().Visibility(Visibility::Visible);
-        TxtUpdateStatus().Visibility(Visibility::Visible);
-        TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().checkingUpdate));
+        if (manual) SetUpdateStatus(winrt::to_hstring(Localization::Get().checkingUpdate));
 
         auto dispatcher = this->DispatcherQueue();
+        Utils::UpdateChecker::CheckForUpdateAsync([this, dispatcher, manual](const Utils::UpdateInfo& info) {
+            dispatcher.TryEnqueue([this, info, manual]() { OnUpdateCheckFinished(info, manual); });
+        });
+    }
 
-        // 1. Check for updates async
-        Utils::UpdateChecker::CheckForUpdateAsync([this, dispatcher](const Utils::UpdateInfo& info) {
-            if (!info.hasUpdate) {
+    void MainWindow::OnUpdateCheckFinished(const Utils::UpdateInfo& info, bool manual)
+    {
+        m_isUpdating = false;
+        BtnUpdate().IsEnabled(true);
+        auto& strings = Localization::Get();
+
+        if (!info.errorMessage.empty()) {
+            // The timestamp stays as it was, so the next hourly tick retries.
+            if (manual) SetUpdateStatus(winrt::to_hstring(strings.updateCheckFailed));
+            return;
+        }
+
+        auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        config.lastUpdateCheck = (int64_t)std::time(nullptr);
+        Config::ConfigManager::GetInstance().Save();
+
+        m_availableUpdate = info;
+        if (!info.hasUpdate) {
+            HideUpdateBar();
+            if (manual) SetUpdateStatus(FormatVersion(strings.usingLatestVersion, "v" APP_VERSION_STRING));
+            return;
+        }
+
+        // An explicit check always answers; the daily one respects "skip this version".
+        if (!manual && config.skippedUpdateVersion == info.version) return;
+
+        auto notice = FormatVersion(strings.newVersionAvailable, info.version);
+        SetUpdateStatus(notice);
+        BarUpdate().Message(notice);
+        ShowUpdateBar(true);
+
+        if (manual) {
+            ShowUpdateDialog();
+        } else if (!this->AppWindow().IsVisible()) {
+            PostMessage(App::GetInstance()->GetWallpaperHwnd(), WM_APP_UPDATE_AVAILABLE, 0, 0);
+        }
+    }
+
+    winrt::fire_and_forget MainWindow::ShowUpdateDialog()
+    {
+        auto lifetime = get_strong();
+        if (!m_availableUpdate.hasUpdate || m_isUpdating) co_return;
+        const std::string version = m_availableUpdate.version;
+
+        try {
+            auto& strings = Localization::Get();
+
+            StackPanel panel;
+            panel.Spacing(12);
+            TextBlock body;
+            body.Text(FormatVersion(strings.newVersionAvailable, version) + L"\nv" APP_VERSION_STRING_W L" \u2192 " +
+                      winrt::to_hstring(version) + L"\n\n" +
+                      winrt::to_hstring(strings.updateInstallDesc));
+            body.TextWrapping(TextWrapping::Wrap);
+            panel.Children().Append(body);
+            HyperlinkButton notes;
+            notes.Content(box_value(winrt::to_hstring(strings.updateReleaseNotes)));
+            notes.NavigateUri(Uri(winrt::to_hstring(m_availableUpdate.releaseUrl)));
+            panel.Children().Append(notes);
+
+            ContentDialog dialog;
+            dialog.XamlRoot(this->Content().XamlRoot());
+            dialog.Title(box_value(winrt::to_hstring(strings.updateAvailable)));
+            dialog.Content(panel);
+            dialog.PrimaryButtonText(winrt::to_hstring(strings.updateInstallBtn));
+            dialog.SecondaryButtonText(winrt::to_hstring(strings.updateSkipBtn));
+            dialog.CloseButtonText(winrt::to_hstring(strings.updateLaterBtn));
+            dialog.DefaultButton(ContentDialogButton::Primary);
+
+            auto result = co_await dialog.ShowAsync();
+            if (result == ContentDialogResult::Primary) {
+                InstallUpdate();
+            } else if (result == ContentDialogResult::Secondary) {
+                Config::ConfigManager::GetInstance().GetConfig().skippedUpdateVersion = version;
+                Config::ConfigManager::GetInstance().Save();
+                HideUpdateBar();
+            }
+        } catch (winrt::hresult_error const&) {
+            // Only one ContentDialog can be open at a time; the notice bar stays up, so the
+            // user can come back to it.
+            LogApp("MainWindow: update dialog could not be shown");
+        }
+    }
+
+    void MainWindow::InstallUpdate()
+    {
+        if (m_isUpdating || !m_availableUpdate.hasUpdate) return;
+        m_isUpdating = true;
+        BtnUpdate().IsEnabled(false);
+        PrgUpdate().Value(0);
+        PrgUpdate().Visibility(Visibility::Visible);
+        auto starting = winrt::to_hstring(Localization::Get().downloadingUpdate);
+        SetUpdateStatus(starting);
+        BarUpdate().Message(starting);
+        ShowUpdateBar(false); // shows the progress on every tab, so it cannot be closed
+
+        auto dispatcher = this->DispatcherQueue();
+        auto progress = std::make_shared<std::atomic<float>>(0.0f);
+
+        std::thread([this, progress, dispatcher]() {
+            while (m_isUpdating) {
+                float pct = progress->load();
+                dispatcher.TryEnqueue([this, pct]() {
+                    if (!m_isUpdating) return; // finished while this was queued
+                    PrgUpdate().Value(pct * 100.0f);
+                    auto& strings = Localization::Get();
+                    // Fully downloaded: what is left is verifying, extracting and restarting.
+                    auto text = pct >= 1.0f
+                        ? winrt::to_hstring(strings.applyingUpdate)
+                        : winrt::to_hstring(strings.downloading) + winrt::to_hstring((int)(pct * 100.0f)) + L"%";
+                    SetUpdateStatus(text);
+                    BarUpdate().Message(text);
+                });
+                Sleep(200);
+            }
+        }).detach();
+
+        // On success the process exits and the updater script restarts it, so the callback
+        // only ever reports failure. It also keeps `progress` alive for the download.
+        Utils::UpdateChecker::DownloadAndApplyUpdateAsync(m_availableUpdate.downloadUrl, progress.get(),
+            [this, progress, dispatcher](bool, const std::string&) {
                 dispatcher.TryEnqueue([this]() {
                     m_isUpdating = false;
                     BtnUpdate().IsEnabled(true);
                     PrgUpdate().Visibility(Visibility::Collapsed);
-                    TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().appUpToDate));
+                    auto failed = winrt::to_hstring(Localization::Get().updateFailed);
+                    SetUpdateStatus(failed);
+                    BarUpdate().Message(failed);
+                    ShowUpdateBar(true); // "Details" doubles as retry
                 });
-                return;
-            }
-
-            // 2. Start progress tracking and download update
-            auto progress = std::make_shared<std::atomic<float>>(0.0f);
-
-            // Progress loop
-            std::thread([this, progress, dispatcher]() {
-                while (m_isUpdating) {
-                    float pct = progress->load();
-                    dispatcher.TryEnqueue([this, pct]() {
-                        PrgUpdate().Value(pct * 100.0f);
-                        std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
-                        TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().downloading) + winrt::hstring(pctText));
-                    });
-                    Sleep(200);
-                }
-            }).detach();
-
-            dispatcher.TryEnqueue([this]() {
-                TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().downloadingUpdate));
-            });
-
-            Utils::UpdateChecker::DownloadAndApplyUpdateAsync(info.downloadUrl, progress.get(), [this, progress, dispatcher](bool success, const std::string& errorMsg) {
-                dispatcher.TryEnqueue([this, success]() {
-                    m_isUpdating = false;
-                    BtnUpdate().IsEnabled(true);
-                    PrgUpdate().Visibility(Visibility::Collapsed);
-                    if (!success) {
-                        TxtUpdateStatus().Text(winrt::to_hstring(Localization::Get().updateFailed));
-                    }
-                });
-            }, info.sha256);
-        });
+            }, m_availableUpdate.sha256);
     }
 }

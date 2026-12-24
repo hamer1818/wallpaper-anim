@@ -21,6 +21,8 @@ namespace SystemTray {
 
         void HandleTrayMessage(LPARAM lParam);
         void ShowContextMenu();
+        // Balloon/toast next to the tray icon; clicking it opens the settings window.
+        void ShowNotification(const char* titleUtf8, const char* textUtf8);
 
     private:
         HWND m_hwnd;

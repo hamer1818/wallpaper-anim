@@ -37,6 +37,7 @@ add_executable(wallpaperanim
     src/thumbnail.cpp
     src/youtube.cpp
     src/autostart.cpp
+    src/updater.cpp
     src/settings_window.cpp
 )
 

@@ -6,6 +6,7 @@
 #include "localization.h"
 #include "plasma_integration.h"
 #include "thumbnail.h"
+#include "updater.h"
 #include "youtube.h"
 #include "version.h"
 
@@ -890,18 +891,146 @@ QWidget* SettingsWindow::buildAboutTab()
 
     layout->addWidget(new QLabel(tr8(strings.aboutBody)));
     layout->addWidget(new QLabel(QStringLiteral("%1: %2")
-                                     .arg(tr8(strings.versionLabel), QStringLiteral(APP_VERSION_STRING))));
+                                     .arg(tr8(strings.versionLabel), m_app->GetUpdater()->CurrentVersion())));
 
-    auto* link = new QLabel(QStringLiteral("<a href=\"https://github.com/hamzaturhan/WallpaperAnim\">%1</a>")
+    auto* link = new QLabel(QStringLiteral("<a href=\"https://github.com/hamer1818/wallpaper-anim\">%1</a>")
                                 .arg(tr8(strings.projectPage)));
     link->setOpenExternalLinks(true);
     layout->addWidget(link);
+
+    layout->addWidget(buildUpdateGroup());
 
     layout->addWidget(makeHint(QStringLiteral("config: %1")
                                    .arg(QString::fromStdString(
                                        Config::ConfigManager::GetInstance().Path()))));
     layout->addStretch(1);
     return page;
+}
+
+QWidget* SettingsWindow::buildUpdateGroup()
+{
+    const auto& strings = Localization::Get();
+    Updater* updater = m_app->GetUpdater();
+
+    auto* group = new QGroupBox(tr8(strings.updateGroup));
+    auto* layout = new QVBoxLayout(group);
+
+    auto* buttons = new QHBoxLayout();
+    m_updateCheck = new QPushButton(tr8(strings.updateCheckBtn));
+    connect(m_updateCheck, &QPushButton::clicked, m_app, &App::CheckForUpdates);
+    buttons->addWidget(m_updateCheck);
+    m_updateInstall = new QPushButton();
+    connect(m_updateInstall, &QPushButton::clicked, this, &SettingsWindow::PromptUpdate);
+    buttons->addWidget(m_updateInstall);
+    buttons->addStretch(1);
+    layout->addLayout(buttons);
+
+    m_updateProgress = new QProgressBar();
+    m_updateProgress->setVisible(false);
+    layout->addWidget(m_updateProgress);
+
+    m_updateStatus = new QLabel();
+    m_updateStatus->setWordWrap(true);
+    layout->addWidget(m_updateStatus);
+
+    m_updateAuto = new QCheckBox(tr8(strings.updateAuto));
+    m_updateAuto->setChecked(Config::ConfigManager::GetInstance().GetConfig().autoUpdateCheck);
+    connect(m_updateAuto, &QCheckBox::toggled, this, [this](bool checked) {
+        Config::ConfigManager::GetInstance().GetConfig().autoUpdateCheck = checked;
+        saveConfig();
+    });
+    layout->addWidget(m_updateAuto);
+    layout->addWidget(makeHint(tr8(strings.updateAutoDesc)));
+
+    connect(updater, &Updater::checkStarted, this, [this]() {
+        refreshUpdateUi();
+        m_updateStatus->setText(tr8(Localization::Get().updateChecking));
+    });
+    connect(updater, &Updater::updateFound, this, &SettingsWindow::refreshUpdateUi);
+    connect(updater, &Updater::upToDate, this, [this]() {
+        refreshUpdateUi();
+        m_updateStatus->setText(tr8(Localization::Get().updateNone));
+    });
+    connect(updater, &Updater::checkFailed, this, [this](const QString& message) {
+        refreshUpdateUi();
+        m_updateStatus->setText(tr8(Localization::Get().updateCheckFailed).arg(message));
+    });
+    connect(updater, &Updater::downloadProgress, this, [this](int percent) {
+        refreshUpdateUi();
+        m_updateProgress->setRange(0, 100);
+        m_updateProgress->setValue(percent);
+        m_updateProgress->setVisible(true);
+        m_updateStatus->setText(tr8(Localization::Get().updateDownloading));
+    });
+    connect(updater, &Updater::installing, this, [this]() {
+        m_updateProgress->setRange(0, 0); // pacman gives no usable percentage
+        m_updateStatus->setText(tr8(Localization::Get().updateInstalling));
+    });
+    connect(updater, &Updater::installFailed, this, [this](const QString& message) {
+        refreshUpdateUi();
+        QMessageBox::warning(this, tr8(Localization::Get().updateFailed), message);
+    });
+
+    refreshUpdateUi();
+    return group;
+}
+
+// Resting state: which buttons apply, and whether a known update is waiting. The signal
+// handlers above put the transient text on top of it.
+void SettingsWindow::refreshUpdateUi()
+{
+    const Updater* updater = m_app->GetUpdater();
+    const auto& available = updater->Available();
+
+    m_updateCheck->setEnabled(!updater->IsBusy());
+    m_updateInstall->setEnabled(!updater->IsBusy());
+    m_updateInstall->setVisible(available.has_value());
+    m_updateInstall->setText(tr8(updater->CanInstall() ? Localization::Get().updateInstallBtn
+                                                      : Localization::Get().updateOpenPageBtn));
+    m_updateProgress->setVisible(false);
+    m_updateStatus->setText(available ? tr8(Localization::Get().updateAvailable).arg(available->version)
+                                      : QString());
+}
+
+void SettingsWindow::PromptUpdate()
+{
+    Updater* updater = m_app->GetUpdater();
+    // Copied: a background check may replace the updater's copy while the dialog is open.
+    const auto available = updater->Available();
+    if (!available || updater->IsBusy()) return;
+
+    const auto& strings = Localization::Get();
+    const bool canInstall = updater->CanInstall();
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(tr8(strings.updateGroup));
+    box.setText(tr8(strings.updatePrompt).arg(available->version, updater->CurrentVersion()));
+    box.setInformativeText(QStringLiteral("%1<br><br><a href=\"%2\">%3</a>")
+                               .arg(tr8(canInstall ? strings.updatePromptInstall : strings.updatePromptManual),
+                                    available->pageUrl.toString().toHtmlEscaped(),
+                                    tr8(strings.updateReleaseNotes)));
+
+    auto* accept = box.addButton(tr8(canInstall ? strings.updateInstallBtn : strings.updateOpenPageBtn),
+                                 QMessageBox::AcceptRole);
+    auto* skip = box.addButton(tr8(strings.updateSkipBtn), QMessageBox::DestructiveRole);
+    auto* later = box.addButton(tr8(strings.updateLaterBtn), QMessageBox::RejectRole);
+    box.setDefaultButton(accept);
+    box.setEscapeButton(later);
+    box.exec();
+
+    if (box.clickedButton() == accept) {
+        if (canInstall) {
+            m_tabs->setCurrentIndex(m_tabs->count() - 1); // About: progress shows there
+            updater->Install();
+        } else {
+            QDesktopServices::openUrl(available->pageUrl);
+        }
+    } else if (box.clickedButton() == skip) {
+        Config::ConfigManager::GetInstance().GetConfig().skippedUpdateVersion =
+            available->version.toStdString();
+        saveConfig();
+    }
 }
 
 void SettingsWindow::closeEvent(QCloseEvent* event)

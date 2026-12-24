@@ -5,12 +5,12 @@
 
 namespace Utils {
     struct UpdateInfo {
-        bool hasUpdate;
-        std::string version;
+        bool hasUpdate = false;
+        std::string version;      // Release tag, e.g. "v1.7.0"
         std::string releaseUrl;
         std::string downloadUrl;  // Direct ZIP download URL
         std::string sha256;       // Expected SHA-256 of the ZIP (from the GitHub asset "digest"), if provided
-        std::string errorMessage;
+        std::string errorMessage; // Non-empty when the check itself failed
     };
 
     class UpdateChecker {
