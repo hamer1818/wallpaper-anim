@@ -1,0 +1,23 @@
+# TEMPORARY: screenshots of the Windows UI for this pull request. Removed before merge.
+name: UI preview
+on:
+  pull_request:
+    branches: [ master ]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - uses: NuGet/setup-nuget@v2
+      - shell: pwsh
+        run: |
+          Set-Content yt-dlp.exe "x"; Set-Content ffmpeg.exe "x"
+          nuget restore packages.config -PackagesDirectory packages | Select-Object -Last 2
+          msbuild WallpaperAnimWinUI.vcxproj /p:Configuration=Release /p:Platform=x64 /m /v:minimal
+      - shell: pwsh
+        timeout-minutes: 6
+        run: ./.github/ui-preview.ps1
