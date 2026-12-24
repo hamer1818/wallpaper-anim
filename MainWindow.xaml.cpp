@@ -73,6 +73,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
         <TextBlock x:Name="CardName" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
         <TextBlock x:Name="CardCaption" Style="{ThemeResource CaptionTextBlockStyle}" TextWrapping="NoWrap"
                    TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        <TextBlock x:Name="CardMissing" Visibility="Collapsed" Style="{ThemeResource CaptionTextBlockStyle}"
+                   TextWrapping="NoWrap" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
     </StackPanel>
     <Border Grid.RowSpan="2" IsHitTestVisible="False" BorderThickness="1" CornerRadius="8"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"/>
@@ -506,9 +508,13 @@ namespace winrt::WallpaperAnimWinUI::implementation
             card.FindName(L"CardActive").as<Border>().Visibility(visibility);
 
             std::error_code ec;
+            const bool missing = !std::filesystem::exists(item.path, ec);
+            card.FindName(L"CardCaption").as<TextBlock>().Visibility(missing ? Visibility::Collapsed : Visibility::Visible);
+            card.FindName(L"CardMissing").as<TextBlock>().Visibility(missing ? Visibility::Visible : Visibility::Collapsed);
+            card.FindName(L"CardMissing").as<TextBlock>().Text(Loc(strings.fileMissing));
+
             hstring caption;
-            if (!std::filesystem::exists(item.path, ec)) caption = Loc(strings.fileMissing);
-            else if (active) caption = Loc(strings.inUse);
+            if (active) caption = Loc(strings.inUse);
             else if (item.type == 1) caption = L"GIF";
             else if (item.type == 2) caption = Loc(strings.typeShader);
             else if (item.type == 3) caption = L"YouTube";

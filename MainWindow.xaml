@@ -112,9 +112,15 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-                    <!-- Cards are created in MainWindow::RefreshLibrary. The negative margin lines
-                         them up with the title: each item container has a 4 px margin. -->
-                    <GridView x:Name="LibraryGridView" Grid.Row="1" Margin="-4,0,0,0" Padding="0,0,12,24" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick"/>
+                    <!-- Cards are created in MainWindow::RefreshLibrary. -->
+                    <GridView x:Name="LibraryGridView" Grid.Row="1" Padding="0,0,4,12" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LibraryGridView_ItemClick">
+                        <GridView.ItemContainerStyle>
+                            <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                                <Setter Property="Margin" Value="0,0,12,12"/>
+                                <Setter Property="CornerRadius" Value="8"/>
+                            </Style>
+                        </GridView.ItemContainerStyle>
+                    </GridView>
                     <StackPanel x:Name="PanelLibraryEmpty" Grid.Row="1" Visibility="Collapsed" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,16,80">
                         <TextBlock x:Name="TxtLibraryEmptyTitle" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center"/>
                         <TextBlock x:Name="TxtLibraryEmptyDesc" Style="{StaticResource PageSubtitle}" HorizontalAlignment="Center" TextAlignment="Center"/>

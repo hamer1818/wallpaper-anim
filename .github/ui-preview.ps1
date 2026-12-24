@@ -2,7 +2,8 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System; using System.Runtime.InteropServices;
-public class W { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+public class W { [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t);
+ [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint d,int e);
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);
  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int ht,bool r); }
@@ -41,8 +42,8 @@ function Click($id,$button="left") { $e=Find $id; if(!$e){Write-Host "NOT FOUND 
   if($button -eq "left"){[W]::mouse_event(2,0,0,0,0);[W]::mouse_event(4,0,0,0,0)}else{[W]::mouse_event(8,0,0,0,0);[W]::mouse_event(16,0,0,0,0)}
   Start-Sleep -Milliseconds 500 }
 function Start-App { $script:p=Start-Process "$repo\x64\Release\WallpaperAnimWinUI.exe" -PassThru
-  for($i=0;$i -lt 40;$i++){ Start-Sleep -Milliseconds 500; $script:p.Refresh(); if($script:p.HasExited){Write-Host "EXITED $($script:p.ExitCode)";return}; if($script:p.MainWindowHandle -ne 0){break} }
-  $script:h=$script:p.MainWindowHandle; Write-Host "window '$($script:p.MainWindowTitle)'"; Start-Sleep 3; [W]::SetForegroundWindow($script:h)|Out-Null }
+  for($i=0;$i -lt 40;$i++){ Start-Sleep -Milliseconds 500; if($script:p.HasExited){Write-Host "EXITED $($script:p.ExitCode)";return}; $script:h=[W]::FindWindow("WinUIDesktopWin32WindowClass",$null); if($script:h -ne 0){break} }
+  Write-Host "window '$($script:h)'"; Start-Sleep 3; [W]::SetForegroundWindow($script:h)|Out-Null }
 function Active { (Get-Content "$dir\config.json" -Raw | ConvertFrom-Json) }
 $scr=[Windows.Forms.Screen]::PrimaryScreen.Bounds; Write-Host "screen $scr"
 $theme='HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
