@@ -51,10 +51,9 @@ namespace {
         return L" -- \"" + w + L"\"";
     }
 
-    // yt-dlp with the options every call needs. --no-playlist picks the video out of a
-    // "watch?v=...&list=..." link; --playlist-items covers links to a playlist itself, which
-    // would otherwise be fetched (and downloaded) in full.
-    std::wstring YtDlpCommand() {
+    // yt-dlp for fetching exactly one video, whatever the link: --no-playlist picks the video
+    // out of a "watch?v=...&list=..." link, --playlist-items guards against a playlist itself.
+    std::wstring YtDlpSingleVideo() {
         return L"\"" + GetYtDlpPathW() + L"\" --no-playlist --playlist-items 1";
     }
 
@@ -136,80 +135,102 @@ namespace Utils {
         return dir;
     }
 
-    void YouTubeDownloader::FetchResolutionsAsync(const std::string& url, std::function<void(bool, const std::vector<YouTubeResolution>&, const std::string&, const std::string&)> callback) {
+    // value() throws when the key exists but is null, which yt-dlp uses for "unknown".
+    static std::string StringField(const json& j, const char* key) {
+        auto it = j.find(key);
+        return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+    }
+
+    static int IntField(const json& j, const char* key) {
+        auto it = j.find(key);
+        return it != j.end() && it->is_number() ? (int)it->get<double>() : 0;
+    }
+
+    LinkInfo YouTubeDownloader::ParseInfo(const std::string& jsonText) {
+        const json j = json::parse(jsonText);
+        LinkInfo info;
+        info.success = true;
+        info.title = StringField(j, "title");
+
+        if (j.contains("entries") && j["entries"].is_array()) {
+            info.isPlaylist = true;
+            for (const auto& e : j["entries"]) {
+                if (!e.is_object()) continue; // unavailable videos can be null
+                // A channel's front page lists its tabs, which are playlists themselves.
+                if (e.contains("entries") || StringField(e, "ie_key") == "YoutubeTab") continue;
+                PlaylistEntry entry;
+                entry.url = StringField(e, "url");
+                if (entry.url.empty()) entry.url = StringField(e, "webpage_url");
+                entry.title = StringField(e, "title");
+                entry.durationSec = IntField(e, "duration");
+                if (entry.url.empty()) continue;
+                if (entry.title == "[Private video]" || entry.title == "[Deleted video]") continue;
+                if (entry.title.empty()) entry.title = entry.url;
+                info.entries.push_back(std::move(entry));
+            }
+            return info;
+        }
+
+        if (j.contains("formats") && j["formats"].is_array()) {
+            for (const auto& f : j["formats"]) {
+                const std::string vcodec = StringField(f, "vcodec");
+                const int height = IntField(f, "height");
+                if (vcodec.empty() || vcodec == "none" || height <= 0) continue;
+                // One entry per height is enough.
+                if (std::any_of(info.resolutions.begin(), info.resolutions.end(),
+                                [&](const YouTubeResolution& r) { return r.height == height; })) continue;
+                info.resolutions.push_back({ StringField(f, "format_id"), height, StringField(f, "ext") });
+            }
+        }
+        std::sort(info.resolutions.begin(), info.resolutions.end(),
+                  [](const YouTubeResolution& a, const YouTubeResolution& b) { return a.height > b.height; });
+        return info;
+    }
+
+    void YouTubeDownloader::FetchInfoAsync(const std::string& url, std::function<void(const LinkInfo&)> callback) {
         std::thread([url, callback]() {
+            auto fail = [&callback](const std::string& message) {
+                LinkInfo info;
+                info.errorMessage = message;
+                callback(info);
+            };
+
             // Check if yt-dlp.exe exists next to the executable
             if (GetFileAttributesW(GetYtDlpPathW().c_str()) == INVALID_FILE_ATTRIBUTES) {
-                callback(false, {}, "", "HATA: yt-dlp.exe bulunamadi! Lutfen uygulamanin bulundugu klasorde yt-dlp.exe oldugundan emin olun.");
+                fail("HATA: yt-dlp.exe bulunamadi! Lutfen uygulamanin bulundugu klasorde yt-dlp.exe oldugundan emin olun.");
                 return;
             }
 
-            std::wstring cmd = YtDlpCommand() + L" -J --no-warnings" + UrlArg(url);
-            
+            // --flat-playlist lists a playlist without resolving each video, so even long
+            // lists come back in seconds. It has no effect on a single video.
+            const std::wstring cmd = L"\"" + GetYtDlpPathW() + L"\" -J --flat-playlist --no-playlist --playlist-end " +
+                                     std::to_wstring(kMaxPlaylistEntries) + L" --no-warnings" + UrlArg(url);
             CmdResult execRes = RunCommandHidden(cmd);
             if (execRes.exitCode == -1 && execRes.output.empty()) {
-                callback(false, {}, "", "HATA: yt-dlp.exe baslatilamadi (CreateProcess failed).");
+                fail("HATA: yt-dlp.exe baslatilamadi (CreateProcess failed).");
+                return;
+            }
+            if (execRes.exitCode != 0) {
+                fail("yt-dlp returned error code: " + std::to_string(execRes.exitCode) + "\n" + execRes.output);
                 return;
             }
 
-            int retCode = execRes.exitCode;
+            // stderr shares the pipe, so messages may surround the JSON object.
             std::string result = execRes.output;
-
-            try {
-                if (retCode != 0) {
-                    throw std::runtime_error("yt-dlp returned error code: " + std::to_string(retCode) + "\n" + result);
-                }
-
-                // stderr shares the pipe, so messages may surround the JSON object.
-                size_t jsonStart = result.find('{');
-                size_t jsonEnd = result.rfind('}');
-                if (jsonStart != std::string::npos && jsonEnd != std::string::npos && jsonEnd > jsonStart) {
-                    result = result.substr(jsonStart, jsonEnd - jsonStart + 1);
-                }
-
-                json j = json::parse(result);
-                // A playlist link describes the list; the video is its first entry.
-                if (j.contains("entries") && j["entries"].is_array() && !j["entries"].empty()) {
-                    json first = j["entries"][0];
-                    j = std::move(first);
-                }
-                std::string title = j.value("title", "Unknown Title");
-                std::vector<YouTubeResolution> resolutions;
-
-                if (j.contains("formats")) {
-                    for (auto& f : j["formats"]) {
-                        if (f.contains("vcodec") && f["vcodec"] != "none" && f.contains("height") && !f["height"].is_null()) {
-                            YouTubeResolution res;
-                            res.format_id = f.value("format_id", "");
-                            res.height = f.value("height", 0);
-                            res.ext = f.value("ext", "mp4");
-                            
-                            // Only add if not already present or better
-                            bool found = false;
-                            for (auto& existing : resolutions) {
-                                if (existing.height == res.height) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found && res.height > 0) {
-                                resolutions.push_back(res);
-                            }
-                        }
-                    }
-                }
-                
-                // Sort descending by height
-                std::sort(resolutions.begin(), resolutions.end(), [](const YouTubeResolution& a, const YouTubeResolution& b) {
-                    return a.height > b.height;
-                });
-
-                callback(true, resolutions, title, "");
-            } catch (const std::exception& e) {
-                callback(false, {}, "", "HATA: JSON parcalama basarisiz veya video bulunamadi.\nDetay:\n" + std::string(e.what()));
-            } catch (...) {
-                callback(false, {}, "", "HATA: Bilinmeyen bir hata olustu.\nCikti:\n" + result);
+            size_t jsonStart = result.find('{');
+            size_t jsonEnd = result.rfind('}');
+            if (jsonStart != std::string::npos && jsonEnd != std::string::npos && jsonEnd > jsonStart) {
+                result = result.substr(jsonStart, jsonEnd - jsonStart + 1);
             }
+
+            LinkInfo info;
+            try {
+                info = ParseInfo(result);
+            } catch (const std::exception& e) {
+                info = LinkInfo();
+                info.errorMessage = "HATA: JSON parcalama basarisiz.\nDetay:\n" + std::string(e.what());
+            }
+            callback(info);
         }).detach();
     }
 
@@ -235,7 +256,7 @@ namespace Utils {
                 return;
             }
 
-            const std::wstring ytDlp = YtDlpCommand();
+            const std::wstring ytDlp = YtDlpSingleVideo();
 
             // Merging separate video+audio streams requires ffmpeg. When it ships next to
             // us we can grab the best H.264 up to the height cap and merge; without it we

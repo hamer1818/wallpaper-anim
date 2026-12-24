@@ -125,6 +125,15 @@ namespace Localization {
         const char* trayPause;
 
         const char* updateCheckFailed;
+
+        // Playlist download
+        const char* pickVideos;
+        const char* selectAll;
+        const char* selectedCount;      // prefix; "<n> / <max>" is appended
+        const char* cancelBtn;
+        const char* stopBtn;
+        const char* stoppingDownloads;
+        const char* videosDownloaded;   // suffix; "<ok> / <total>" is prepended
     };
 
     inline const Strings& Get() {
@@ -221,6 +230,14 @@ namespace Localization {
             "Duraklat",
 
             "Güncellemeler kontrol edilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.",
+
+            "İndirmek istediğiniz videoları seçin:",
+            "Tümünü seç",
+            "Seçilen: ",
+            "İptal",
+            "Durdur",
+            "Bu video bitince durdurulacak...",
+            " video indirildi.",
         };
 
         static const Strings en = {
@@ -316,6 +333,14 @@ namespace Localization {
             "Pause",
 
             "Could not check for updates. Check your internet connection and try again.",
+
+            "Choose the videos to download:",
+            "Select all",
+            "Selected: ",
+            "Cancel",
+            "Stop",
+            "Stopping after this video...",
+            " videos downloaded.",
         };
 
         return wcscmp(CurrentLanguage(), L"tr") == 0 ? tr : en;

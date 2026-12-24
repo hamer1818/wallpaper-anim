@@ -6,6 +6,9 @@
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <string>
 #include <atomic>
+#include <memory>
+#include <vector>
+#include "src/utils/youtube_downloader.h"
 
 namespace winrt::WallpaperAnimWinUI::implementation
 {
@@ -40,6 +43,20 @@ namespace winrt::WallpaperAnimWinUI::implementation
         void RefreshPlaylistUI();
         void LoadLocalization();
         HWND GetWindowHandle();
+
+        // Videos being downloaded one after the other. UI thread only.
+        struct DownloadJob {
+            std::vector<Utils::PlaylistEntry> videos;
+            size_t next = 0;      // index of the video to start next
+            size_t succeeded = 0;
+            bool stopRequested = false;
+        };
+        winrt::fire_and_forget PickPlaylistVideos(Utils::LinkInfo info);
+        void StartDownloads(std::vector<Utils::PlaylistEntry> videos);
+        void DownloadNext();
+        void AddDownloadedVideo(const std::wstring& path, const std::wstring& title);
+        void EndDownloads(winrt::hstring const& status);
+        std::shared_ptr<DownloadJob> m_downloadJob;
 
         std::atomic<bool> m_isUpdating{ false };
         std::atomic<bool> m_isDownloading{ false };

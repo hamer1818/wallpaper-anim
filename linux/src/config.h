@@ -11,7 +11,7 @@
 namespace Config {
 
     constexpr int kCurrentConfigVersion = 1;
-    constexpr size_t kMaxHistoryItems = 50;
+    constexpr size_t kMaxHistoryItems = 200;
 
     struct WallpaperHistoryItem {
         std::string path;

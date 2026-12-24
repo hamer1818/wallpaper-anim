@@ -12,11 +12,34 @@ namespace Utils {
         std::string ext;
     };
 
+    // One video of a playlist, as listed (nothing about it has been resolved yet).
+    struct PlaylistEntry {
+        std::string url;
+        std::string title;
+        int durationSec = 0; // 0 = unknown
+    };
+
+    // What a link points to: a single video or a playlist. Text is UTF-8.
+    struct LinkInfo {
+        bool success = false;
+        bool isPlaylist = false;
+        std::string title;                          // of the video, or of the playlist
+        std::vector<YouTubeResolution> resolutions; // single video only
+        std::vector<PlaylistEntry> entries;         // playlist only
+        std::string errorMessage;
+    };
+
     class YouTubeDownloader {
     public:
-        // Starts an async fetch for available qualities
-        // Callback returns true on success, with a list of resolutions
-        static void FetchResolutionsAsync(const std::string& url, std::function<void(bool, const std::vector<YouTubeResolution>&, const std::string& title, const std::string& error_msg)> callback);
+        // Playlists are listed up to this many videos.
+        static constexpr int kMaxPlaylistEntries = 200;
+
+        // Looks a link up on a background thread, which also runs the callback. A video
+        // opened from a playlist ("watch?v=...&list=...") counts as that single video.
+        static void FetchInfoAsync(const std::string& url, std::function<void(const LinkInfo&)> callback);
+
+        // Interprets yt-dlp's -J output. Throws on malformed JSON.
+        static LinkInfo ParseInfo(const std::string& jsonText);
 
         // Starts an async download.
         // Picks an H.264 (avc1) stream no taller than maxHeight so the result plays on

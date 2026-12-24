@@ -204,7 +204,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         // YouTube UI
         TxtYoutubeTitle().Text(winrt::to_hstring(strings.youtubeVideo));
-        BtnDownload().Content(box_value(winrt::to_hstring(strings.downloadPlayBtn)));
+        const bool canStop = m_downloadJob && m_downloadJob->videos.size() > 1;
+        BtnDownload().Content(box_value(winrt::to_hstring(canStop ? strings.stopBtn : strings.downloadPlayBtn)));
         TxtYoutubeUrl().PlaceholderText(winrt::to_hstring(strings.youtubePlaceholder));
 
         // Settings toggles
@@ -268,6 +269,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
             std::error_code ec;
             if (!item.thumbPath.empty() && std::filesystem::exists(item.thumbPath, ec)) {
                 auto bitmap = winrt::Microsoft::UI::Xaml::Media::Imaging::BitmapImage();
+                bitmap.DecodePixelWidth(220); // the card's width; full-size decodes add up quickly
                 bitmap.UriSource(winrt::Windows::Foundation::Uri(L"file:///" + winrt::hstring(item.thumbPath)));
                 img.Source(bitmap);
             }
@@ -454,8 +456,19 @@ namespace winrt::WallpaperAnimWinUI::implementation
         }
     }
 
+    static std::wstring Utf8ToWide(const std::string& s)
+    {
+        return std::wstring(winrt::to_hstring(s));
+    }
+
     void MainWindow::BtnDownload_Click(IInspectable const&, RoutedEventArgs const&)
     {
+        if (m_downloadJob) {
+            // While several videos download this is the "Stop" button.
+            m_downloadJob->stopRequested = true;
+            BtnDownload().IsEnabled(false);
+            return;
+        }
         if (m_isDownloading) return;
 
         hstring url = TxtYoutubeUrl().Text();
@@ -463,106 +476,231 @@ namespace winrt::WallpaperAnimWinUI::implementation
 
         m_isDownloading = true;
         BtnDownload().IsEnabled(false);
+        PrgDownload().Value(0);
         PrgDownload().Visibility(Visibility::Visible);
         TxtDownloadStatus().Visibility(Visibility::Visible);
         TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().downloadStarting));
 
-        std::wstring downloadUrl = url.c_str();
+        const std::string urlUtf8 = winrt::to_string(url);
         auto dispatcher = this->DispatcherQueue();
 
-        // Convert wstring to string for Downloader API
-        int len = WideCharToMultiByte(CP_UTF8, 0, downloadUrl.c_str(), -1, nullptr, 0, nullptr, nullptr);
-        std::string urlMbs(len, 0);
-        WideCharToMultiByte(CP_UTF8, 0, downloadUrl.c_str(), -1, &urlMbs[0], len, nullptr, nullptr);
-        if (!urlMbs.empty() && urlMbs.back() == '\0') {
-            urlMbs.pop_back();
+        Utils::YouTubeDownloader::FetchInfoAsync(urlUtf8, [this, urlUtf8, dispatcher](const Utils::LinkInfo& info) {
+            dispatcher.TryEnqueue([this, urlUtf8, info]() {
+                if (!info.success || (info.isPlaylist ? info.entries.empty() : info.resolutions.empty())) {
+                    EndDownloads(winrt::to_hstring(Localization::Get().fetchInfoFailed));
+                } else if (info.isPlaylist) {
+                    PickPlaylistVideos(info);
+                } else {
+                    // Resolution/codec is chosen inside DownloadAsync (H.264 within the
+                    // screen height) so the file plays on every Windows version.
+                    Utils::PlaylistEntry video;
+                    video.url = urlUtf8;
+                    video.title = info.title;
+                    StartDownloads({ video });
+                }
+            });
+        });
+    }
+
+    // Lets the user tick the videos of a playlist to download.
+    winrt::fire_and_forget MainWindow::PickPlaylistVideos(Utils::LinkInfo info)
+    {
+        auto lifetime = get_strong();
+        auto& strings = Localization::Get();
+        TxtDownloadStatus().Text(L"");
+
+        ContentDialog dialog;
+        dialog.XamlRoot(this->Content().XamlRoot());
+        dialog.Title(box_value(winrt::to_hstring(info.title)));
+        dialog.PrimaryButtonText(winrt::to_hstring(strings.downloadBtn));
+        dialog.CloseButtonText(winrt::to_hstring(strings.cancelBtn));
+        dialog.DefaultButton(ContentDialogButton::Primary);
+        dialog.IsPrimaryButtonEnabled(false);
+
+        StackPanel panel;
+        panel.Spacing(8);
+
+        TextBlock prompt;
+        prompt.Text(winrt::to_hstring(strings.pickVideos));
+        panel.Children().Append(prompt);
+
+        CheckBox selectAll;
+        selectAll.Content(box_value(winrt::to_hstring(strings.selectAll)));
+        panel.Children().Append(selectAll);
+
+        ListView list;
+        list.SelectionMode(ListViewSelectionMode::Multiple);
+        list.MaxHeight(320);
+        for (const auto& entry : info.entries) {
+            std::wstring text = Utf8ToWide(entry.title);
+            if (entry.durationSec > 0) {
+                const int s = entry.durationSec;
+                wchar_t length[32];
+                if (s >= 3600) swprintf_s(length, L"  (%d:%02d:%02d)", s / 3600, s / 60 % 60, s % 60);
+                else swprintf_s(length, L"  (%d:%02d)", s / 60, s % 60);
+                text += length;
+            }
+            TextBlock row;
+            row.Text(text);
+            row.TextTrimming(TextTrimming::CharacterEllipsis);
+            list.Items().Append(row);
+        }
+        panel.Children().Append(list);
+
+        TextBlock counter;
+        panel.Children().Append(counter);
+        dialog.Content(panel);
+
+        // The library is capped; more than fits would push existing wallpapers out of it.
+        const size_t used = Config::ConfigManager::GetInstance().GetConfig().history.size();
+        const uint32_t room = (uint32_t)(used < Config::kMaxHistoryItems ? Config::kMaxHistoryItems - used : 0);
+        const uint32_t limit = std::min(room, (uint32_t)info.entries.size());
+
+        // Weak references: the controls own these handlers, and a strong one back would leak.
+        auto update = [weakDialog = make_weak(dialog), weakList = make_weak(list),
+                       weakAll = make_weak(selectAll), weakCounter = make_weak(counter), limit]() {
+            auto d = weakDialog.get(); auto l = weakList.get(); auto a = weakAll.get(); auto c = weakCounter.get();
+            if (!d || !l || !a || !c) return;
+            const uint32_t count = l.SelectedItems().Size();
+            d.IsPrimaryButtonEnabled(count > 0 && count <= limit);
+            a.IsChecked(count == l.Items().Size());
+            c.Text(winrt::to_hstring(Localization::Get().selectedCount) +
+                   winrt::to_hstring(count) + L" / " + winrt::to_hstring(limit));
+        };
+        update();
+        list.SelectionChanged([update](IInspectable const&, SelectionChangedEventArgs const&) { update(); });
+        selectAll.Click([weakList = make_weak(list)](IInspectable const& sender, RoutedEventArgs const&) {
+            auto l = weakList.get();
+            if (!l) return;
+            auto checked = sender.as<CheckBox>().IsChecked();
+            if (checked && checked.Value()) l.SelectAll();
+            else l.SelectedItems().Clear();
+        });
+
+        ContentDialogResult result = ContentDialogResult::None;
+        try {
+            result = co_await dialog.ShowAsync();
+        } catch (winrt::hresult_error const&) {
+            // Another dialog is open; same as cancelling.
         }
 
-        std::thread([this, urlMbs, dispatcher]() {
-            auto progress = std::make_shared<std::atomic<float>>(0.0f);
+        std::vector<Utils::PlaylistEntry> chosen;
+        if (result == ContentDialogResult::Primary) {
+            auto selected = list.SelectedItems();
+            for (uint32_t i = 0; i < list.Items().Size(); ++i) {
+                uint32_t index = 0;
+                if (selected.IndexOf(list.Items().GetAt(i), index)) chosen.push_back(info.entries[i]);
+            }
+        }
+        if (chosen.empty()) EndDownloads(L"");
+        else StartDownloads(std::move(chosen));
+    }
 
-            // 1. Fetch qualities to choose best
-            Utils::YouTubeDownloader::FetchResolutionsAsync(urlMbs, [this, urlMbs, progress, dispatcher](bool success, const std::vector<Utils::YouTubeResolution>& resolutions, const std::string& title, const std::string& error_msg) {
-                if (!success || resolutions.empty()) {
-                    dispatcher.TryEnqueue([this]() {
-                        m_isDownloading = false;
-                        BtnDownload().IsEnabled(true);
-                        PrgDownload().Visibility(Visibility::Collapsed);
-                        TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().fetchInfoFailed));
-                    });
-                    return;
-                }
+    void MainWindow::StartDownloads(std::vector<Utils::PlaylistEntry> videos)
+    {
+        m_downloadJob = std::make_shared<DownloadJob>();
+        m_downloadJob->videos = std::move(videos);
+        if (m_downloadJob->videos.size() > 1) {
+            BtnDownload().Content(box_value(winrt::to_hstring(Localization::Get().stopBtn)));
+            BtnDownload().IsEnabled(true);
+        }
+        DownloadNext();
+    }
 
-                // Resolution/codec is chosen inside DownloadAsync (H.264 within the
-                // screen height) so the file plays on every Windows version.
-                int len = MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, nullptr, 0);
-                std::wstring wTitle(len, 0);
-                MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, &wTitle[0], len);
-                if (!wTitle.empty() && wTitle.back() == L'\0') {
-                    wTitle.pop_back();
-                }
+    void MainWindow::EndDownloads(winrt::hstring const& status)
+    {
+        m_downloadJob = nullptr;
+        m_isDownloading = false;
+        BtnDownload().Content(box_value(winrt::to_hstring(Localization::Get().downloadPlayBtn)));
+        BtnDownload().IsEnabled(true);
+        PrgDownload().Visibility(Visibility::Collapsed);
+        TxtDownloadStatus().Text(status);
+    }
 
-                // Start progress checking loop
-                // `finished` belongs to this download alone and is also checked on the UI
-                // thread, so a late update cannot overwrite the final status text.
-                auto finished = std::make_shared<std::atomic<bool>>(false);
-                std::thread([this, progress, finished, dispatcher]() {
-                    while (!*finished) {
-                        float pct = progress->load();
-                        dispatcher.TryEnqueue([this, pct, finished]() {
-                            if (*finished) return;
-                            PrgDownload().Value(pct * 100.0f);
-                            std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
-                            TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().downloading) + winrt::hstring(pctText));
-                        });
-                        Sleep(500);
+    // Starts the job's next video, or finishes the job when there is none left.
+    void MainWindow::DownloadNext()
+    {
+        auto job = m_downloadJob;
+        const size_t total = job->videos.size();
+        if (job->next >= total || job->stopRequested) {
+            auto& strings = Localization::Get();
+            if (total == 1) {
+                EndDownloads(winrt::to_hstring(job->succeeded ? strings.downloadComplete : strings.videoDownloadFailed));
+            } else {
+                EndDownloads(winrt::to_hstring((uint64_t)job->succeeded) + L" / " + winrt::to_hstring((uint64_t)total) +
+                             winrt::to_hstring(strings.videosDownloaded));
+            }
+            return;
+        }
+
+        const size_t index = job->next++;
+        const Utils::PlaylistEntry video = job->videos[index];
+        const std::wstring title = Utf8ToWide(video.title);
+        const std::wstring position = total > 1
+            ? L"(" + std::to_wstring(index + 1) + L"/" + std::to_wstring(total) + L") " + title + L" - "
+            : std::wstring();
+
+        auto dispatcher = this->DispatcherQueue();
+        auto progress = std::make_shared<std::atomic<float>>(0.0f);
+        // `finished` belongs to this download alone and is also checked on the UI thread, so
+        // a late update cannot overwrite the status of the next download or the final text.
+        auto finished = std::make_shared<std::atomic<bool>>(false);
+
+        std::thread([this, job, position, progress, finished, dispatcher]() {
+            while (!*finished) {
+                float pct = progress->load();
+                dispatcher.TryEnqueue([this, job, position, pct, finished]() {
+                    if (*finished) return;
+                    PrgDownload().Value(pct * 100.0f);
+                    auto& strings = Localization::Get();
+                    if (job->stopRequested) {
+                        TxtDownloadStatus().Text(winrt::to_hstring(strings.stoppingDownloads));
+                        return;
                     }
-                }).detach();
+                    std::wstring pctText = std::to_wstring((int)(pct * 100.0f)) + L"%";
+                    TxtDownloadStatus().Text(winrt::hstring(position) + winrt::to_hstring(strings.downloading) + winrt::hstring(pctText));
+                });
+                Sleep(500);
+            }
+        }).detach();
 
-                // 2. Download the video (0 = auto-detect screen height as the cap)
-                Utils::YouTubeDownloader::DownloadAsync(urlMbs, 0, progress.get(), [this, wTitle, progress, finished, dispatcher](bool dSuccess, const std::wstring& outPath, const std::string& dErrorMsg) {
-                    dispatcher.TryEnqueue([this, dSuccess, outPath, wTitle, finished]() {
-                        *finished = true;
-                        m_isDownloading = false;
-                        BtnDownload().IsEnabled(true);
-                        PrgDownload().Visibility(Visibility::Collapsed);
-
-                        if (dSuccess) {
-                            TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().downloadComplete));
-
-                            // Generate thumbnail
-                            std::wstring thumbPath = Utils::ThumbnailGenerator::GenerateThumbnail(outPath);
-
-                            // Add to config
+        // 0 = auto-detect screen height as the cap
+        Utils::YouTubeDownloader::DownloadAsync(video.url, 0, progress.get(),
+            [this, job, title, progress, finished, dispatcher](bool success, const std::wstring& outPath, const std::string&) {
+                dispatcher.TryEnqueue([this, job, success, outPath, title, finished]() {
+                    *finished = true;
+                    if (success) {
+                        AddDownloadedVideo(outPath, title);
+                        if (job->succeeded++ == 0) {
+                            // Show the first video right away; the rest wait in the library.
                             auto& config = Config::ConfigManager::GetInstance().GetConfig();
                             config.lastVideoPath = outPath;
-
-                            Config::WallpaperHistoryItem item;
-                            item.name = wTitle.empty() ? L"YouTube Video" : wTitle;
-                            item.path = outPath;
-                            item.thumbPath = thumbPath;
-                            item.type = 3; // YouTube type
-
-                            // Downloading the same video again replaces its entry.
-                            config.history.erase(
-                                std::remove_if(config.history.begin(), config.history.end(),
-                                    [&](const auto& hi) { return hi.path == outPath; }),
-                                config.history.end());
-                            config.history.insert(config.history.begin(), item);
                             Config::ConfigManager::GetInstance().Save();
-
-                            RefreshLibrary();
-
-                            // Notify app
-                            auto appImpl = App::GetInstance();
-                            PostMessage(appImpl->GetWallpaperHwnd(), WM_APP_CONFIG_CHANGED, 0, 0);
-                        } else {
-                            TxtDownloadStatus().Text(winrt::to_hstring(Localization::Get().videoDownloadFailed));
+                            PostMessage(App::GetInstance()->GetWallpaperHwnd(), WM_APP_CONFIG_CHANGED, 0, 0);
                         }
-                    });
+                    }
+                    DownloadNext();
                 });
             });
-        }).detach();
+    }
+
+    void MainWindow::AddDownloadedVideo(const std::wstring& path, const std::wstring& title)
+    {
+        Config::WallpaperHistoryItem item;
+        item.name = title.empty() ? L"YouTube Video" : title;
+        item.path = path;
+        item.thumbPath = Utils::ThumbnailGenerator::GenerateThumbnail(path);
+        item.type = 3; // YouTube type
+
+        auto& config = Config::ConfigManager::GetInstance().GetConfig();
+        // Downloading the same video again replaces its entry.
+        config.history.erase(
+            std::remove_if(config.history.begin(), config.history.end(),
+                [&](const auto& hi) { return hi.path == path; }),
+            config.history.end());
+        config.history.insert(config.history.begin(), item);
+        Config::ConfigManager::GetInstance().Save();
+        RefreshLibrary();
     }
 
     void MainWindow::TglBattery_Toggled(IInspectable const&, RoutedEventArgs const&)
