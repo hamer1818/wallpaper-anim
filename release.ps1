@@ -15,7 +15,9 @@ $tag = "v$version"
 & (Join-Path $PSScriptRoot "build_setup.ps1")
 & (Join-Path $PSScriptRoot "scripts\package-portable.ps1")
 
-$notes = "WallpaperAnim $tag. Includes the Setup executable and a Portable zip."
+$notesFile = Join-Path $PSScriptRoot "release-notes\$tag.md"
+$notes = if (Test-Path $notesFile) { @("--notes-file", $notesFile) }
+         else { @("--notes", "WallpaperAnim $tag. Includes the Setup executable and a Portable zip.") }
 
 # The Linux side (linux/release.sh) publishes its package into the same release and may
 # have created it already, so upload into an existing release instead of failing on it.
@@ -30,5 +32,5 @@ try {
 if ($exists) {
     gh release upload $tag WallpaperAnimSetup.exe WallpaperAnim-Portable.zip --clobber
 } else {
-    gh release create $tag -t "Release $tag" -n $notes WallpaperAnimSetup.exe WallpaperAnim-Portable.zip
+    gh release create $tag -t "Release $tag" @notes WallpaperAnimSetup.exe WallpaperAnim-Portable.zip
 }

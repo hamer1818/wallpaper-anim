@@ -45,7 +45,7 @@ There are no automated tests. Verification is manual (run the app, confirm wallp
 
 ## Versioning
 
-Version is single-sourced in [src/version.h](src/version.h) (`APP_VERSION_*` macros). The UI reads `APP_VERSION_STRING_W`; `release.ps1` and the Linux `PKGBUILD` both derive their tag/`pkgver` from it, so bumping that one file is the whole job.
+Version is single-sourced in [src/version.h](src/version.h) (`APP_VERSION_*` macros). The UI reads `APP_VERSION_STRING_W`; `release.ps1` and the Linux `PKGBUILD` both derive their tag/`pkgver` from it. To release: write `release-notes/v<version>.md` (the GitHub release text; without it a generic line is used), reset `pkgrel` to 1 in `linux/packaging/PKGBUILD` and bump `version.h`. **Merging the bump to `master` publishes the Windows release**; the Linux package is added afterwards with `linux/release.sh` on an Arch machine.
 
 ## Architecture
 
