@@ -64,6 +64,13 @@ Two cooperating layers run in one process:
   5. Creates and activates the `MainWindow` (settings UI).
 - `App` is a singleton exposed via `App::GetInstance()` / `GetWallpaperHwnd()` so the UI can reach the wallpaper window.
 
+### Settings UI
+- [MainWindow.xaml](MainWindow.xaml) is a `NavigationView` with one element per page (`PageLibrary`, `PageAdd`, `PagePlaylists`, `PageSettings`, `PageAbout`); `Nav_SelectionChanged` shows the page whose name matches the item's `Tag`, and code navigates with `NavigateTo`. The Linux window has the same pages in the same order - keep the two alike.
+- A setting is a row: title and `RowDescription` on the left, control on the right, `RowDivider` between rows of a `Card`. All text, including `ComboBox` entries, is set in `LoadLocalization`, together with the accessible name of the control (its title is a separate `TextBlock`).
+- Use theme resources for colours, never literals: the window follows the system's light/dark mode and accent colour. That is why library cards and playlist rows are loaded from XAML text (`kCardXaml`, `kRowXaml`) instead of being built with brushes in code.
+- `UpdateActiveCard` moves the "in use" mark without rebuilding the grid (rebuilding would reset the scroll position); `App` calls it when auto-rotation switches the wallpaper.
+- Only one `ContentDialog` can be open at a time and a second `ShowAsync` throws; `Confirm` and `AskPlaylistName` treat that as "cancelled".
+
 ### Rendering
 - [src/render/dx11_renderer.*](src/render/) owns the D3D11 device/context/swap chain and holds the active media player as a `std::unique_ptr<IMediaPlayer>`. `SetMediaPlayer` swaps players under a mutex (`m_mediaMutex`) that also guards `RenderFrame`, so the render thread never touches a freed player.
 - [src/render/media_player.h](src/render/media_player.h) defines the `IMediaPlayer` interface (`Initialize/LoadMedia/Play/Pause/Stop/UpdateFrame/Render/Cleanup`). Implementations: `VideoPlayer` (Media Foundation), `GifPlayer`, `ShaderPlayer` (HLSL). `App::LoadMedia` picks the implementation by file extension (`.gif`→GifPlayer, `.hlsl`→ShaderPlayer, else VideoPlayer). Add new media types here + a new `IMediaPlayer`.
@@ -78,7 +85,7 @@ When the UI changes the active wallpaper, it saves config then `PostMessage(App:
 
 ### Config & state
 - [src/config.*](src/config.cpp) — `ConfigManager` singleton, JSON at `%LocalAppData%\WallpaperAnim\config.json`. `AppConfig` holds settings + a `history` vector of `WallpaperHistoryItem` (path/name/thumbPath/type) that backs the Library grid. The JSON carries a `configVersion` (`kCurrentConfigVersion` in config.h) for future migrations; `history` is capped to `kMaxHistoryItems` (enforced centrally in `Save`, and clamped on `Load`). `Save` writes a `.tmp` and swaps it in; an unparsable file is kept as `config.json.corrupt`. This directory is also the *install* directory, so `setup.cs` must keep its `UserData` list in step with whatever the app stores there — everything else is deleted on reinstall.
-- Deleting a library item (`BtnDeleteWallpaper_Click`) also removes its thumbnail file, and the media file itself only for app-downloaded YouTube items (`type == 3`) — never the user's own local files.
+- Deleting a library item (`MainWindow::RemoveWallpaper`, after a confirmation) also removes its thumbnail file, and the media file itself only for app-downloaded YouTube items (`type == 3`) — never the user's own local files.
 - Startup-on-boot is a registry value `WallpaperAnim` under `HKCU\...\CurrentVersion\Run` (managed in `MainWindow::TglStartup_Toggled`).
 
 ### Supporting subsystems (src/)
@@ -167,7 +174,9 @@ linux/src/
 ├── youtube.*                # yt-dlp CLI (no H.264 pin: mpv decodes VP9/AV1 fine)
 ├── updater.*                # GitHub release check + pkexec pacman -U, only on request
 ├── autostart.*              # ~/.config/autostart/wallpaperanim.desktop
-└── settings_window.*        # Qt Widgets tabs: library/add/playlists/settings/about
+├── settings_window.*        # Qt Widgets pages: library/add/playlists/settings/about
+├── ui_theme.*               # light/dark palette, icons drawn in code, stylesheet
+└── ui_widgets.*             # switch, setting row, card, wallpaper grid
 ```
 
 Three traps in `PlasmaIntegration` that already cost a debugging round each:
@@ -214,6 +223,10 @@ Notes for future changes:
 - The Windows `config.json` writer rewrites the whole document, so it drops the `linux*`
   keys if the same file is used on both systems. That is accepted, not a bug to fix
   silently.
+- The settings window draws its own look: colours only from `Ui::Colors()`, icons from
+  `Ui::DrawGlyph` (icon themes are not guaranteed outside KDE/GNOME). Plain `QComboBox`/
+  `QSpinBox` lose their arrows under the stylesheet and react to the wheel while the page
+  scrolls - use `Ui::ComboBox`/`Ui::SpinBox`.
 - Auto-pause on Wayland cannot inspect other clients' windows; `IsFullscreenAppActive()`
   is deliberately a power-management-inhibit heuristic.
 - There are no automated tests here either. `qmllint` covers the QML plugin;

@@ -50,11 +50,11 @@ cd linux && ./package.sh install    # build it and install it here
 cd linux && ./release.sh            # build it and publish it to the GitHub release
 ```
 
-Optional extra, only for the YouTube tab: `sudo pacman -S yt-dlp`.
+Optional extra, only for YouTube downloads: `sudo pacman -S yt-dlp`.
 
 First run: launch **WallpaperAnim** from the menu, add a video (or paste a YouTube link)
 and apply it — on KDE that switches the desktop over to the app's wallpaper plugin
-automatically. Turn on *Settings → Start at login* to have it come back after a reboot.
+automatically. Turn on *Settings → Run at startup* to have it come back after a reboot.
 
 Any other distro builds from source; see below.
 
@@ -65,7 +65,7 @@ Arch / CachyOS:
 ```sh
 sudo pacman -S --needed qt6-base qt6-multimedia qt6-declarative mpv layer-shell-qt \
                         ffmpeg cmake ninja pkgconf
-sudo pacman -S yt-dlp          # optional, only for the YouTube tab
+sudo pacman -S yt-dlp          # optional, only for YouTube downloads
 ```
 
 `layer-shell-qt` is optional at build time — without it only the Plasma backend is
@@ -113,8 +113,8 @@ runs inside plasmashell, the icons and widgets stay on top, exactly like the Win
 
 Applying any wallpaper from the app takes care of this automatically: the plugin is
 installed into `~/.local/share/plasma/wallpapers` and every desktop containment is
-pointed at it. **Settings → Display Method** has explicit "Set as Plasma wallpaper" /
-"Restore Plasma wallpaper" buttons too; restoring puts `org.kde.image` back.
+pointed at it. **Settings → Advanced → Plasma wallpaper** has an "Activate" /
+"Restore original" button too; restoring puts `org.kde.image` back.
 
 The plugin does **not** read `config.json`. Qt 6 refuses `XMLHttpRequest` on `file://`
 URLs unless `QML_XHR_ALLOW_FILE_READ=1` is set, and plasmashell does not set it, so a
@@ -137,7 +137,7 @@ On Hyprland, Sway, river and friends the app creates its own `zwlr_layer_shell_v
 surface per output, on the **background** layer, and renders into it with libmpv's
 OpenGL render API. This is the backend that also runs GLSL shaders.
 
-`Settings → Display Method → Backend` forces either backend; **Automatic** picks Plasma
+`Settings → Advanced → Display method` forces either backend; **Automatic** picks Plasma
 on KDE and layer-shell everywhere else.
 
 ## Supported media
@@ -215,8 +215,8 @@ that comparison names the offending package instead of leaving it to guesswork.
 
 **Nothing shows up on KDE.** Check that the desktop containment really switched:
 `qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "print(desktops()[0].wallpaperPlugin)"`
-should print `org.wallpaperanim.video`. If it prints `org.kde.image`, press "Set as
-Plasma wallpaper" in Settings → Display Method.
+should print `org.wallpaperanim.video`. If it prints `org.kde.image`, press
+"Activate" in Settings → Advanced → Plasma wallpaper.
 
 **The wallpaper covers my desktop icons.** You are on the layer-shell backend with the
 *bottom* layer. Switch the layer to *Background*, or switch to the Plasma backend.
@@ -234,7 +234,7 @@ file open — that is the wallpaper being decoded inside the shell:
 **Video plays but stutters.** Turn off *Hardware decoding* in Settings → Playback, or
 cap *Max FPS*. Check `mpv <file>` plays the same file smoothly first.
 
-**YouTube tab is disabled.** Install `yt-dlp`.
+**The YouTube download button is disabled.** Install `yt-dlp`.
 
 ## Known limitations
 

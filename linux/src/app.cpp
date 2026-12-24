@@ -448,7 +448,7 @@ QStringList App::rotationCandidates() const
 void App::onRotationTimeout()
 {
     // Applying a wallpaper takes over the Plasma desktop, so a timer must not do it once
-    // the user has handed the desktop back ("Restore Plasma wallpaper").
+    // the user has handed the desktop back ("Restore original").
     if (EffectiveBackend() == Config::BackendPlasma
         && !Config::ConfigManager::GetInstance().GetConfig().plasmaWallpaperActive) {
         return;
