@@ -39,7 +39,7 @@ Or download the `.pkg.tar.zst` from [Releases](https://github.com/hamer1818/wall
 and install it by hand:
 
 ```sh
-sudo pacman -U wallpaperanim-1.6.0-1-x86_64.pkg.tar.zst
+sudo pacman -U wallpaperanim-1.7.0-1-x86_64.pkg.tar.zst
 ```
 
 Build that file from a checkout with:

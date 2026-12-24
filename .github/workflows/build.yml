@@ -89,8 +89,11 @@ jobs:
             Write-Host "Release $tag already exists - skipping."
           } else {
             Write-Host "Creating release $tag..."
+            $notesFile = "release-notes/$tag.md"
+            $notes = if (Test-Path $notesFile) { @("--notes-file", $notesFile) }
+                     else { @("--notes", "Automated release built by CI. Includes the Setup executable and a Portable zip.") }
             gh release create $tag `
               --title "Release $tag" `
-              --notes "Automated release built by CI. Includes the Setup executable and a Portable zip." `
+              @notes `
               WallpaperAnimSetup.exe WallpaperAnim-Portable.zip
           }

@@ -9,7 +9,7 @@ A lightweight animated wallpaper engine for Windows 10/11 and Linux (Wayland). P
 ## Features
 
 - **Video, GIF & shader wallpapers** — `.mp4`, `.avi`, `.mkv`, `.gif`, and Shadertoy‑style `.hlsl` pixel shaders, rendered on the GPU behind your desktop icons.
-- **YouTube integration** — paste a link and it downloads the best **H.264** stream that fits your screen (up to 1080p, 60 fps when the source offers it), so it plays on every Windows version without extra codecs.
+- **YouTube integration** — paste a link and it downloads the best **H.264** stream that fits your screen (up to 1080p, 60 fps when the source offers it), so it plays on every Windows version without extra codecs. Paste a playlist link to pick which of its videos to download (Windows).
 - **Thumbnail library** — every wallpaper you add is remembered with a generated thumbnail; one click to switch, one click to remove.
 - **Playlists & auto‑rotation** — group wallpapers into named playlists and cycle through the active one on a timer (5–60 min, optional shuffle); leave no playlist selected to rotate the whole library.
 - **Fit modes** — per‑monitor **Fill** (crop), **Fit** (letterbox), **Stretch**, or **Center**, so any aspect ratio looks right without distortion.
@@ -47,7 +47,7 @@ curl -fsSL https://raw.githubusercontent.com/hamer1818/wallpaper-anim/master/lin
 Or, from a release download / this checkout:
 
 ```sh
-sudo pacman -U wallpaperanim-1.6.0-1-x86_64.pkg.tar.zst   # from the release, or:
+sudo pacman -U wallpaperanim-1.7.0-1-x86_64.pkg.tar.zst   # from the release, or:
 cd linux && ./package.sh install                          # build it from this checkout
 ```
 
@@ -91,7 +91,7 @@ build.bat            # builds Release|x64 -> x64\Release\WallpaperAnimWinUI.exe
 
 ## Releases (CI)
 
-Releases are fully automated by [GitHub Actions](.github/workflows/build.yml): the version is the single source of truth in [`src/version.h`](src/version.h). On every push to `master`, CI builds Release/x64, produces the Setup executable and the Portable zip, and — if that version has no release yet — publishes a new GitHub Release with both assets. **To ship a new version, bump `src/version.h` and push.**
+Releases are fully automated by [GitHub Actions](.github/workflows/build.yml): the version is the single source of truth in [`src/version.h`](src/version.h). On every push to `master`, CI builds Release/x64, produces the Setup executable and the Portable zip, and — if that version has no release yet — publishes a new GitHub Release with both assets. The release text comes from `release-notes/v<version>.md`. **To ship a new version, add that file, bump `src/version.h` and push.**
 
 ## Architecture
 
