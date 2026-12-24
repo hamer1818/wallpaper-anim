@@ -40,6 +40,8 @@
             <Style x:Key="RowSwitch" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
                 <Setter Property="OnContent" Value=""/>
                 <Setter Property="OffContent" Value=""/>
+                <!-- The template keeps 12px for the (empty) label; without this it sits left of the other controls. -->
+                <Setter Property="Margin" Value="0,0,-12,0"/>
                 <Setter Property="MinWidth" Value="0"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
             </Style>
@@ -279,7 +281,7 @@
                                             </Button>
                                         </Grid>
                                         <TextBlock x:Name="TxtPlaylistEmpty" Grid.Row="1" Style="{StaticResource RowDescription}"/>
-                                        <ListView x:Name="LstPlaylistItems" Grid.Row="1" SelectionMode="Extended" MaxHeight="320" SelectionChanged="LstPlaylistItems_SelectionChanged"/>
+                                        <ListView x:Name="LstPlaylistItems" Grid.Row="1" Margin="-16,0,0,0" SelectionMode="Extended" MaxHeight="320" SelectionChanged="LstPlaylistItems_SelectionChanged"/>
                                         <Button x:Name="BtnRemoveFromPlaylist" Grid.Row="2" IsEnabled="False" Click="BtnRemoveFromPlaylist_Click"/>
                                     </Grid>
                                 </Grid>
