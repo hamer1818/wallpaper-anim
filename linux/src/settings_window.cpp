@@ -5,33 +5,35 @@
 #include "config.h"
 #include "localization.h"
 #include "plasma_integration.h"
-#include "thumbnail.h"
+#include "ui_widgets.h"
 #include "updater.h"
 #include "youtube.h"
 #include "version.h"
 
 #include <QApplication>
-#include <QCheckBox>
+#include <QButtonGroup>
 #include <QCloseEvent>
-#include <QComboBox>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
-#include <QIcon>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
-#include <QSpinBox>
-#include <QTabWidget>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QStackedWidget>
+#include <QStyleHints>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -41,15 +43,87 @@ namespace {
 
 QString tr8(const char* utf8) { return QString::fromUtf8(utf8); }
 
-QLabel* makeHint(const QString& text)
+constexpr int kPageMargin = 28;
+constexpr int kMaxContentWidth = 820; // long rows are hard to follow from label to control
+
+// Title, optional explanation, and an optional button on the right.
+QLayout* pageHeader(const QString& title, QLabel* subtitle, QWidget* action = nullptr)
 {
-    auto* label = new QLabel(text);
-    label->setWordWrap(true);
-    QFont font = label->font();
-    font.setPointSizeF(font.pointSizeF() * 0.9);
-    label->setFont(font);
-    label->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    auto* texts = new QVBoxLayout();
+    texts->setSpacing(4);
+    texts->addWidget(Ui::Heading(title, 1.7));
+    if (subtitle) texts->addWidget(subtitle);
+
+    auto* row = new QHBoxLayout();
+    row->addLayout(texts, 1);
+    if (action) row->addWidget(action, 0, Qt::AlignVCenter);
+    return row;
+}
+
+QLabel* sectionTitle(const QString& text)
+{
+    QLabel* label = Ui::Heading(text, 1.05);
+    label->setContentsMargins(2, 12, 0, 0);
     return label;
+}
+
+// A page that scrolls when the window is shorter than its content.
+QScrollArea* scrollPage(QVBoxLayout** contentLayout)
+{
+    auto* content = new QWidget();
+    content->setMaximumWidth(kMaxContentWidth);
+    auto* layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
+
+    auto* page = new QWidget();
+    page->setObjectName(QStringLiteral("scrollPage"));
+    auto* outer = new QHBoxLayout(page);
+    outer->setContentsMargins(kPageMargin, kPageMargin, kPageMargin, kPageMargin);
+    outer->addWidget(content, 100);
+    outer->addStretch(1);
+
+    auto* scrollArea = new QScrollArea();
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(page);
+    *contentLayout = layout;
+    return scrollArea;
+}
+
+QString displayName(const Config::WallpaperHistoryItem& entry)
+{
+    return entry.name.empty() ? QFileInfo(QString::fromStdString(entry.path)).completeBaseName()
+                              : QString::fromStdString(entry.name);
+}
+
+QString typeName(int type)
+{
+    switch (type) {
+    case 1: return QStringLiteral("GIF");
+    case 2: return tr8(Localization::Get().typeShader);
+    case 3: return QStringLiteral("YouTube");
+    default: return QStringLiteral("Video");
+    }
+}
+
+Config::Playlist* findPlaylist(const QString& name)
+{
+    auto& playlists = Config::ConfigManager::GetInstance().GetConfig().playlists;
+    const auto it = std::find_if(playlists.begin(), playlists.end(),
+                                 [name = name.toStdString()](const Config::Playlist& p) { return p.name == name; });
+    return it == playlists.end() ? nullptr : &*it;
+}
+
+void addToPlaylist(Config::Playlist& playlist, const QStringList& paths)
+{
+    for (const QString& path : paths) {
+        const std::string utf8Path = path.toStdString();
+        if (std::find(playlist.paths.begin(), playlist.paths.end(), utf8Path) == playlist.paths.end()) {
+            playlist.paths.push_back(utf8Path);
+        }
+    }
 }
 
 } // namespace
@@ -57,33 +131,46 @@ QLabel* makeHint(const QString& text)
 SettingsWindow::SettingsWindow(App* app, QWidget* parent) : QWidget(parent), m_app(app)
 {
     const auto& strings = Localization::Get();
-    setWindowTitle(tr8(strings.settingsTitle));
-    resize(940, 660);
+    setWindowTitle(tr8(strings.appName));
+    setAttribute(Qt::WA_StyledBackground);
+    resize(1040, 700);
+    setMinimumSize(760, 500);
 
     m_downloader = new YoutubeDownloader(this);
     connect(m_downloader, &YoutubeDownloader::progress, this, &SettingsWindow::onDownloadProgress);
     connect(m_downloader, &YoutubeDownloader::finished, this, &SettingsWindow::onDownloadFinished);
     connect(m_downloader, &YoutubeDownloader::failed, this, &SettingsWindow::onDownloadFailed);
 
-    m_tabs = new QTabWidget(this);
-    m_tabs->addTab(buildLibraryTab(), tr8(strings.tabLibrary));
-    m_tabs->addTab(buildAddTab(), tr8(strings.tabAddNew));
-    m_tabs->addTab(buildPlaylistTab(), tr8(strings.tabPlaylists));
-    m_tabs->addTab(buildSettingsTab(), tr8(strings.tabSettings));
-    m_tabs->addTab(buildAboutTab(), tr8(strings.tabAbout));
+    m_pages = new QStackedWidget(this);
+    // Same order as the Page enum.
+    m_pages->addWidget(buildLibraryPage());
+    m_pages->addWidget(buildAddPage());
+    m_pages->addWidget(buildPlaylistPage());
+    m_pages->addWidget(buildSettingsPage());
+    m_pages->addWidget(buildAboutPage());
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->addWidget(m_tabs);
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(buildSidebar());
+    layout->addWidget(m_pages, 1);
+
+    applyTheme();
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &SettingsWindow::applyTheme);
 
     loadSettingsIntoUi();
     connectSettingSignals();
     RefreshLibrary();
     RefreshPlaylists();
     RefreshPlasmaStatus();
+    showPage(Page::Library);
+    m_nav->button(static_cast<int>(Page::Library))->setFocus();
 
     if (m_app) {
-        connect(m_app, &App::wallpaperChanged, this, [this](const QString&) { RefreshLibrary(); });
+        connect(m_app, &App::wallpaperChanged, this, [this](const QString&) {
+            RefreshLibrary();
+            RefreshPlasmaStatus(); // applying a wallpaper may have taken over the desktop
+        });
     }
 }
 
@@ -94,129 +181,257 @@ void SettingsWindow::saveConfig()
     Config::ConfigManager::GetInstance().Save();
 }
 
-// ---------------------------------------------------------------- Library tab
+// ---------------------------------------------------------------- Navigation
 
-QWidget* SettingsWindow::buildLibraryTab()
+QWidget* SettingsWindow::buildSidebar()
+{
+    const auto& strings = Localization::Get();
+
+    auto* sidebar = new QWidget();
+    sidebar->setObjectName(QStringLiteral("sidebar"));
+    sidebar->setAttribute(Qt::WA_StyledBackground);
+    sidebar->setFixedWidth(212);
+    auto* layout = new QVBoxLayout(sidebar);
+    layout->setContentsMargins(12, 24, 12, 16);
+    layout->setSpacing(4);
+
+    QLabel* name = Ui::Heading(tr8(strings.appName), 1.25);
+    name->setContentsMargins(12, 0, 0, 14);
+    layout->addWidget(name);
+
+    m_nav = new QButtonGroup(this);
+    const auto add = [&](Page page, Ui::Glyph glyph, const char* text) {
+        auto* button = new QPushButton(QStringLiteral("  ") + tr8(text));
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        Ui::SetGlyph(button, glyph);
+        m_nav->addButton(button, static_cast<int>(page));
+        layout->addWidget(button);
+    };
+    add(Page::Library, Ui::Glyph::Library, strings.tabLibrary);
+    add(Page::Add, Ui::Glyph::Add, strings.tabAddNew);
+    add(Page::Playlists, Ui::Glyph::Playlist, strings.tabPlaylists);
+    layout->addStretch(1);
+    add(Page::Settings, Ui::Glyph::Settings, strings.tabSettings);
+    add(Page::About, Ui::Glyph::Info, strings.tabAbout);
+
+    connect(m_nav, &QButtonGroup::idClicked, this, [this](int id) { showPage(static_cast<Page>(id)); });
+    return sidebar;
+}
+
+void SettingsWindow::showPage(Page page)
+{
+    m_nav->button(static_cast<int>(page))->setChecked(true);
+    m_pages->setCurrentIndex(static_cast<int>(page));
+}
+
+void SettingsWindow::applyTheme()
+{
+    setStyleSheet(Ui::StyleSheet());
+    Ui::RefreshGlyphs(this);
+    if (m_link) {
+        m_link->setText(QStringLiteral("<a style=\"color:%1\" href=\"https://github.com/hamer1818/wallpaper-anim\">%2</a>")
+                            .arg(Ui::Colors().accentText.name(), tr8(Localization::Get().projectPage)));
+    }
+}
+
+// ---------------------------------------------------------------- Library page
+
+QWidget* SettingsWindow::buildLibraryPage()
 {
     const auto& strings = Localization::Get();
 
     auto* page = new QWidget();
     auto* layout = new QVBoxLayout(page);
+    // The grid keeps room for its own scrollbar on the right.
+    layout->setContentsMargins(kPageMargin, kPageMargin, 8, 0);
+    layout->setSpacing(18);
 
-    auto* header = new QLabel(tr8(strings.yourWallpapers));
-    QFont headerFont = header->font();
-    headerFont.setBold(true);
-    headerFont.setPointSizeF(headerFont.pointSizeF() * 1.2);
-    header->setFont(headerFont);
-    layout->addWidget(header);
+    QPushButton* addButton = Ui::PrimaryButton(tr8(strings.tabAddNew));
+    Ui::SetGlyph(addButton, Ui::Glyph::Add);
+    connect(addButton, &QPushButton::clicked, this, [this]() { showPage(Page::Add); });
+    m_libraryHint = Ui::MutedLabel(tr8(strings.librarySubtitle));
+    QLayout* header = pageHeader(tr8(strings.tabLibrary), m_libraryHint, addButton);
+    header->setContentsMargins(0, 0, kPageMargin - 8, 0);
+    layout->addLayout(header);
 
-    m_libraryEmptyLabel = makeHint(tr8(strings.noHistory));
-    layout->addWidget(m_libraryEmptyLabel);
+    m_library = new Ui::WallpaperGrid(Ui::WallpaperGrid::Mode::Browse);
+    m_library->setAccessibleName(tr8(strings.tabLibrary));
+    connect(m_library, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        // Ctrl/Shift clicks build a selection for the menu instead.
+        if (QApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) return;
+        const QString path = item->data(Ui::WallpaperGrid::PathRole).toString();
+        // Queued: applying rebuilds the list, which is still handling this very click.
+        QTimer::singleShot(0, this, [this, path]() { applyFromLibrary(path); });
+    });
+    connect(m_library, &Ui::WallpaperGrid::menuRequested, this, &SettingsWindow::showLibraryMenu);
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto* apply = new QShortcut(key, m_library, nullptr, nullptr, Qt::WidgetShortcut);
+        connect(apply, &QShortcut::activated, this, [this]() {
+            if (const QListWidgetItem* item = m_library->currentItem()) {
+                applyFromLibrary(item->data(Ui::WallpaperGrid::PathRole).toString());
+            }
+        });
+    }
+    auto* remove = new QShortcut(Qt::Key_Delete, m_library, nullptr, nullptr, Qt::WidgetShortcut);
+    connect(remove, &QShortcut::activated, this, [this]() { removeFromLibrary(selectedLibraryPaths()); });
 
-    m_library = new QListWidget(page);
-    m_library->setViewMode(QListView::IconMode);
-    m_library->setIconSize(QSize(240, 135));
-    m_library->setGridSize(QSize(260, 190));
-    m_library->setResizeMode(QListView::Adjust);
-    m_library->setMovement(QListView::Static);
-    m_library->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_library->setWordWrap(true);
-    m_library->setSpacing(6);
-    connect(m_library, &QListWidget::itemDoubleClicked, this, &SettingsWindow::onApplySelected);
-    layout->addWidget(m_library, 1);
+    auto* empty = new QWidget();
+    auto* emptyLayout = new QVBoxLayout(empty);
+    emptyLayout->setContentsMargins(0, 0, kPageMargin, kPageMargin * 2);
+    emptyLayout->setSpacing(10);
+    emptyLayout->addStretch(1);
+    emptyLayout->addWidget(Ui::Heading(tr8(strings.emptyTitle), 1.3), 0, Qt::AlignHCenter);
+    QLabel* emptyHint = Ui::MutedLabel(tr8(strings.noHistory));
+    emptyHint->setAlignment(Qt::AlignHCenter);
+    emptyLayout->addWidget(emptyHint);
+    emptyLayout->addStretch(1);
 
-    auto* buttons = new QHBoxLayout();
-    auto* applyButton = new QPushButton(tr8(strings.applyBtn));
-    connect(applyButton, &QPushButton::clicked, this, &SettingsWindow::onApplySelected);
-    auto* removeButton = new QPushButton(tr8(strings.remove));
-    connect(removeButton, &QPushButton::clicked, this, &SettingsWindow::onRemoveSelected);
-    buttons->addWidget(applyButton);
-    buttons->addWidget(removeButton);
-    buttons->addStretch(1);
-    layout->addLayout(buttons);
-
+    m_libraryStack = new QStackedWidget();
+    m_libraryStack->addWidget(m_library);
+    m_libraryStack->addWidget(empty);
+    layout->addWidget(m_libraryStack, 1);
     return page;
+}
+
+void SettingsWindow::fillGrid(Ui::WallpaperGrid* grid, const QStringList& excluded)
+{
+    const auto& strings = Localization::Get();
+    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
+    const bool browsing = grid->mode() == Ui::WallpaperGrid::Mode::Browse;
+
+    for (const auto& entry : cfg.history) {
+        const QString path = QString::fromStdString(entry.path);
+        if (excluded.contains(path)) continue;
+        const bool missing = !QFileInfo::exists(path);
+        const bool active = browsing && entry.path == cfg.lastVideoPath;
+
+        QListWidgetItem* item = grid->AddWallpaper(
+            path, displayName(entry), QString::fromStdString(entry.thumbPath),
+            missing ? tr8(strings.fileMissing) : active ? tr8(strings.inUse) : typeName(entry.type));
+        item->setData(Ui::WallpaperGrid::ActiveRole, active);
+        item->setData(Ui::WallpaperGrid::MissingRole, missing);
+    }
 }
 
 void SettingsWindow::RefreshLibrary()
 {
     if (!m_library) return;
 
-    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
-    const QString current = QString::fromStdString(cfg.lastVideoPath);
-
+    // Rebuilding resets the scroll position, which would throw the user back to the top
+    // on every click.
+    const int scroll = m_library->verticalScrollBar()->value();
     m_library->clear();
-    for (const auto& entry : cfg.history) {
-        const QString path = QString::fromStdString(entry.path);
-        const QString name = entry.name.empty() ? QFileInfo(path).completeBaseName()
-                                                : QString::fromStdString(entry.name);
+    fillGrid(m_library, {});
+    m_library->doItemsLayout();
+    m_library->verticalScrollBar()->setValue(scroll);
 
-        auto* item = new QListWidgetItem();
-        item->setText(path == current ? QStringLiteral("● %1").arg(name) : name);
-        item->setData(Qt::UserRole, path);
-        item->setToolTip(path);
+    const bool empty = m_library->count() == 0;
+    m_libraryStack->setCurrentIndex(empty ? 1 : 0);
+    m_libraryHint->setVisible(!empty);
+}
 
-        const QString thumb = QString::fromStdString(entry.thumbPath);
-        if (!thumb.isEmpty() && QFileInfo::exists(thumb)) {
-            item->setIcon(QIcon(thumb));
-        } else {
-            item->setIcon(QIcon::fromTheme(entry.type == 2 ? QStringLiteral("applications-graphics")
-                                                           : QStringLiteral("video-x-generic")));
-        }
-        if (!QFileInfo::exists(path)) {
-            item->setForeground(Qt::red);
-            item->setToolTip(QStringLiteral("%1\n(missing)").arg(path));
-        }
-        m_library->addItem(item);
+QStringList SettingsWindow::selectedLibraryPaths() const
+{
+    QStringList paths;
+    const QList<QListWidgetItem*> selected = m_library->selectedItems();
+    for (const QListWidgetItem* item : selected) paths << item->data(Ui::WallpaperGrid::PathRole).toString();
+    return paths;
+}
+
+void SettingsWindow::showLibraryMenu(QListWidgetItem* item, const QPoint& globalPos)
+{
+    const auto& strings = Localization::Get();
+    const QString path = item->data(Ui::WallpaperGrid::PathRole).toString();
+    // The menu acts on the whole selection when it was opened on part of it.
+    QStringList paths = selectedLibraryPaths();
+    if (!paths.contains(path)) paths = {path};
+
+    QMenu menu(this);
+    QAction* apply = menu.addAction(tr8(strings.applyBtn));
+    apply->setEnabled(paths.size() == 1);
+
+    QMenu* playlistMenu = menu.addMenu(tr8(strings.addSelectedBtn));
+    for (const auto& playlist : Config::ConfigManager::GetInstance().GetConfig().playlists) {
+        const QString name = QString::fromStdString(playlist.name);
+        QAction* action = playlistMenu->addAction(QString(name).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        action->setData(name);
+        const bool all = std::all_of(paths.cbegin(), paths.cend(), [&](const QString& p) {
+            return std::find(playlist.paths.begin(), playlist.paths.end(), p.toStdString()) != playlist.paths.end();
+        });
+        action->setCheckable(true);
+        action->setChecked(all);
     }
+    if (!playlistMenu->isEmpty()) playlistMenu->addSeparator();
+    QAction* newPlaylist = playlistMenu->addAction(tr8(strings.newPlaylistBtn));
 
-    m_libraryEmptyLabel->setVisible(cfg.history.empty());
+    menu.addSeparator();
+    QAction* remove = menu.addAction(tr8(strings.remove));
+
+    QAction* chosen = menu.exec(globalPos);
+    if (!chosen) return;
+    if (chosen == apply) {
+        applyFromLibrary(path);
+    } else if (chosen == remove) {
+        removeFromLibrary(paths);
+    } else {
+        const QString name = chosen == newPlaylist ? createPlaylist() : chosen->data().toString();
+        Config::Playlist* playlist = findPlaylist(name);
+        if (!playlist) return;
+        if (chosen == newPlaylist || chosen->isChecked()) {
+            addToPlaylist(*playlist, paths);
+        } else {
+            // It was ticked: everything here is already in the list, so take it out.
+            std::erase_if(playlist->paths,
+                          [&](const std::string& p) { return paths.contains(QString::fromStdString(p)); });
+        }
+        saveConfig();
+        RefreshPlaylists();
+    }
 }
 
-QString SettingsWindow::selectedLibraryPath() const
+void SettingsWindow::applyFromLibrary(const QString& path)
 {
-    if (!m_library) return {};
-    QListWidgetItem* item = m_library->currentItem();
-    if (!item) return {};
-    return item->data(Qt::UserRole).toString();
+    // The card stays where it is; moving it to the front would pull it from under the mouse.
+    applyWallpaper(path, false);
+    m_library->clearSelection();
 }
 
-void SettingsWindow::onApplySelected()
+bool SettingsWindow::applyWallpaper(const QString& path, bool moveToFront)
 {
-    const QString path = selectedLibraryPath();
-    if (path.isEmpty() || !m_app) return;
+    if (path.isEmpty() || !m_app) return false;
 
     const auto& strings = Localization::Get();
     QString error;
-    if (!m_app->ApplyWallpaper(path, &error)) {
+    if (!m_app->ApplyWallpaper(path, &error, moveToFront)) {
         QMessageBox::warning(this, tr8(strings.mediaLoadFailedTitle),
                              error.isEmpty() ? tr8(strings.mediaLoadFailed) : error);
-        return;
+        return false;
     }
-    RefreshLibrary();
+    return true;
 }
 
-void SettingsWindow::onRemoveSelected()
+void SettingsWindow::removeFromLibrary(const QStringList& paths)
 {
-    // The list allows multi-selection, so act on all of it, not just the current item.
-    QStringList paths;
-    if (m_library) {
-        const QList<QListWidgetItem*> selected = m_library->selectedItems();
-        for (const QListWidgetItem* item : selected) paths << item->data(Qt::UserRole).toString();
-    }
     if (paths.isEmpty()) return;
 
     const auto& strings = Localization::Get();
-    if (QMessageBox::question(this, tr8(strings.removeConfirmTitle), tr8(strings.removeConfirmBody))
-        != QMessageBox::Yes) {
-        return;
-    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr8(strings.removeConfirmTitle));
+    box.setText(paths.size() == 1 ? tr8(strings.removeConfirmBody)
+                                  : tr8(strings.removeConfirmMany).arg(paths.size()));
+    box.setInformativeText(tr8(strings.removeConfirmFiles));
+    auto* accept = box.addButton(tr8(strings.remove), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(tr8(strings.cancelBtn), QMessageBox::RejectRole));
+    box.exec();
+    if (box.clickedButton() != accept) return;
 
     auto& manager = Config::ConfigManager::GetInstance();
     auto& cfg = manager.GetConfig();
     const QString downloadsDir = QString::fromStdString(Config::DownloadsDir());
 
-    for (const QString& path : std::as_const(paths)) {
+    for (const QString& path : paths) {
         const std::string utf8Path = path.toStdString();
         auto entry = std::find_if(cfg.history.begin(), cfg.history.end(),
                                   [&](const Config::WallpaperHistoryItem& item) { return item.path == utf8Path; });
@@ -229,10 +444,7 @@ void SettingsWindow::onRemoveSelected()
 
         cfg.history.erase(entry);
 
-        for (auto& playlist : cfg.playlists) {
-            playlist.paths.erase(std::remove(playlist.paths.begin(), playlist.paths.end(), utf8Path),
-                                 playlist.paths.end());
-        }
+        for (auto& playlist : cfg.playlists) std::erase(playlist.paths, utf8Path);
 
         if (cfg.lastVideoPath == utf8Path) cfg.lastVideoPath.clear();
     }
@@ -242,58 +454,72 @@ void SettingsWindow::onRemoveSelected()
     RefreshPlaylists();
 }
 
-// ---------------------------------------------------------------- Add new tab
+// ---------------------------------------------------------------- Add page
 
-QWidget* SettingsWindow::buildAddTab()
+QWidget* SettingsWindow::buildAddPage()
 {
     const auto& strings = Localization::Get();
 
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
+    QVBoxLayout* layout = nullptr;
+    QWidget* page = scrollPage(&layout);
+    layout->addLayout(pageHeader(tr8(strings.tabAddNew), Ui::MutedLabel(tr8(strings.addSubtitle))));
+    layout->addSpacing(8);
 
-    auto* localGroup = new QGroupBox(tr8(strings.localFile));
-    auto* localLayout = new QVBoxLayout(localGroup);
-    localLayout->addWidget(makeHint(tr8(strings.localFileDesc)));
-    auto* browseButton = new QPushButton(tr8(strings.browseBtn));
+    const auto addCard = [&](const char* title, const char* description) {
+        auto* card = new Ui::Card();
+        auto* cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(20, 18, 20, 20);
+        cardLayout->setSpacing(6);
+        cardLayout->addWidget(Ui::Heading(tr8(title), 1.1));
+        cardLayout->addWidget(Ui::MutedLabel(tr8(description)));
+        cardLayout->addSpacing(8);
+        layout->addWidget(card);
+        return cardLayout;
+    };
+
+    QVBoxLayout* localLayout = addCard(strings.localFile, strings.localFileDesc);
+    QPushButton* browseButton = Ui::PrimaryButton(tr8(strings.browseBtn));
+    Ui::SetGlyph(browseButton, Ui::Glyph::File);
     connect(browseButton, &QPushButton::clicked, this, &SettingsWindow::onBrowseFile);
-    auto* browseRow = new QHBoxLayout();
-    browseRow->addWidget(browseButton);
-    browseRow->addStretch(1);
-    localLayout->addLayout(browseRow);
-    layout->addWidget(localGroup);
+    localLayout->addWidget(browseButton, 0, Qt::AlignLeft);
 
-    auto* youtubeGroup = new QGroupBox(tr8(strings.youtubeVideo));
-    auto* youtubeLayout = new QVBoxLayout(youtubeGroup);
-    youtubeLayout->addWidget(makeHint(tr8(strings.youtubeDesc)));
-
+    QVBoxLayout* youtubeLayout = addCard(strings.youtubeVideo, strings.youtubeDesc);
     auto* urlRow = new QHBoxLayout();
-    urlRow->addWidget(new QLabel(tr8(strings.urlLabel)));
     m_urlEdit = new QLineEdit();
+    m_urlEdit->setAccessibleName(tr8(strings.urlLabel));
     m_urlEdit->setPlaceholderText(tr8(strings.youtubePlaceholder));
     urlRow->addWidget(m_urlEdit, 1);
-    m_downloadButton = new QPushButton(tr8(strings.downloadPlayBtn));
+    m_downloadButton = Ui::PrimaryButton(tr8(strings.downloadPlayBtn));
+    Ui::SetGlyph(m_downloadButton, Ui::Glyph::Download);
     connect(m_downloadButton, &QPushButton::clicked, this, &SettingsWindow::onDownloadClicked);
+    connect(m_urlEdit, &QLineEdit::returnPressed, m_downloadButton, &QPushButton::click);
     urlRow->addWidget(m_downloadButton);
     youtubeLayout->addLayout(urlRow);
 
     m_downloadProgress = new QProgressBar();
+    m_downloadProgress->setTextVisible(false); // the line below says it
     m_downloadProgress->setRange(0, 100);
     m_downloadProgress->setValue(0);
     m_downloadProgress->setVisible(false);
     youtubeLayout->addWidget(m_downloadProgress);
 
-    m_downloadStatus = new QLabel();
-    m_downloadStatus->setWordWrap(true);
+    m_downloadStatus = Ui::MutedLabel(QString());
+    m_downloadStatus->setVisible(false);
     youtubeLayout->addWidget(m_downloadStatus);
 
     if (!YoutubeDownloader::IsAvailable()) {
         m_downloadButton->setEnabled(false);
-        m_downloadStatus->setText(tr8(strings.ytDlpMissing));
+        setDownloadStatus(tr8(strings.ytDlpMissing));
     }
 
-    layout->addWidget(youtubeGroup);
     layout->addStretch(1);
     return page;
+}
+
+void SettingsWindow::setDownloadStatus(const QString& text)
+{
+    m_downloadStatus->setText(text);
+    m_downloadStatus->setVisible(!text.isEmpty());
 }
 
 void SettingsWindow::onBrowseFile()
@@ -303,14 +529,7 @@ void SettingsWindow::onBrowseFile()
                                                       tr8(strings.fileDialogFilter));
     if (path.isEmpty() || !m_app) return;
 
-    QString error;
-    if (!m_app->ApplyWallpaper(path, &error)) {
-        QMessageBox::warning(this, tr8(strings.mediaLoadFailedTitle),
-                             error.isEmpty() ? tr8(strings.mediaLoadFailed) : error);
-        return;
-    }
-    RefreshLibrary();
-    m_tabs->setCurrentIndex(0);
+    if (applyWallpaper(path, true)) showPage(Page::Library);
 }
 
 void SettingsWindow::onDownloadClicked()
@@ -320,7 +539,7 @@ void SettingsWindow::onDownloadClicked()
     if (url.isEmpty()) return;
 
     if (!YoutubeDownloader::IsAvailable()) {
-        m_downloadStatus->setText(tr8(strings.ytDlpMissing));
+        setDownloadStatus(tr8(strings.ytDlpMissing));
         return;
     }
 
@@ -332,7 +551,7 @@ void SettingsWindow::onDownloadClicked()
     m_downloadButton->setEnabled(false);
     m_downloadProgress->setVisible(true);
     m_downloadProgress->setValue(0);
-    m_downloadStatus->setText(tr8(strings.downloadStarting));
+    setDownloadStatus(tr8(strings.downloadStarting));
     m_downloader->Start(url, maxHeight);
 }
 
@@ -341,24 +560,18 @@ void SettingsWindow::onDownloadProgress(int percent, const QString& statusLine)
     Q_UNUSED(statusLine);
     const auto& strings = Localization::Get();
     m_downloadProgress->setValue(qBound(0, percent, 100));
-    m_downloadStatus->setText(QStringLiteral("%1 %2%").arg(tr8(strings.downloading)).arg(percent));
+    setDownloadStatus(QStringLiteral("%1 %2%").arg(tr8(strings.downloading)).arg(percent));
 }
 
 void SettingsWindow::onDownloadFinished(const QString& filePath, const QString& title)
 {
     const auto& strings = Localization::Get();
     m_downloadButton->setEnabled(true);
-    m_downloadProgress->setValue(100);
-    m_downloadStatus->setText(tr8(strings.downloadComplete));
+    setDownloadStatus(tr8(strings.downloadComplete));
 
-    if (!m_app) return;
+    m_downloadProgress->setVisible(false);
 
-    QString error;
-    if (!m_app->ApplyWallpaper(filePath, &error)) {
-        QMessageBox::warning(this, tr8(strings.mediaLoadFailedTitle),
-                             error.isEmpty() ? tr8(strings.mediaLoadFailed) : error);
-        return;
-    }
+    if (!applyWallpaper(filePath, true)) return;
 
     // Mark it as an app-managed download so removing it also deletes the file.
     auto& manager = Config::ConfigManager::GetInstance();
@@ -374,7 +587,7 @@ void SettingsWindow::onDownloadFinished(const QString& filePath, const QString& 
 
     m_urlEdit->clear();
     RefreshLibrary();
-    m_tabs->setCurrentIndex(0);
+    showPage(Page::Library);
 }
 
 void SettingsWindow::onDownloadFailed(const QString& message)
@@ -382,84 +595,105 @@ void SettingsWindow::onDownloadFailed(const QString& message)
     const auto& strings = Localization::Get();
     m_downloadButton->setEnabled(true);
     m_downloadProgress->setVisible(false);
-    m_downloadStatus->setText(QStringLiteral("%1: %2").arg(tr8(strings.videoDownloadFailed), message));
+    setDownloadStatus(QStringLiteral("%1: %2").arg(tr8(strings.videoDownloadFailed), message));
 }
 
-// ---------------------------------------------------------------- Playlists tab
+// ---------------------------------------------------------------- Playlists page
 
-QWidget* SettingsWindow::buildPlaylistTab()
+QWidget* SettingsWindow::buildPlaylistPage()
 {
     const auto& strings = Localization::Get();
 
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
+    QVBoxLayout* layout = nullptr;
+    QWidget* page = scrollPage(&layout);
+    layout->addLayout(pageHeader(tr8(strings.tabPlaylists), Ui::MutedLabel(tr8(strings.playlistDesc))));
 
-    auto* rotationGroup = new QGroupBox(tr8(strings.playlistTitle));
-    auto* rotationLayout = new QVBoxLayout(rotationGroup);
-    rotationLayout->addWidget(makeHint(tr8(strings.playlistDesc)));
-
-    m_rotateEnabled = new QCheckBox(tr8(strings.playlistTitle));
-    rotationLayout->addWidget(m_rotateEnabled);
-
-    auto* intervalRow = new QHBoxLayout();
-    intervalRow->addWidget(new QLabel(tr8(strings.playlistIntervalLabel)));
-    m_rotateInterval = new QSpinBox();
+    auto* rotation = new Ui::Card();
+    m_rotateEnabled = new Ui::ToggleSwitch();
+    rotation->AddRow(tr8(strings.playlistTitle), QString(), m_rotateEnabled);
+    m_activePlaylist = new Ui::ComboBox();
+    m_activePlaylist->setMinimumWidth(200);
+    rotation->AddRow(tr8(strings.activePlaylistLabel), tr8(strings.playlistHint), m_activePlaylist);
+    m_rotateInterval = new Ui::SpinBox();
     m_rotateInterval->setRange(1, 1440);
-    intervalRow->addWidget(m_rotateInterval);
-    intervalRow->addStretch(1);
-    rotationLayout->addLayout(intervalRow);
+    m_rotateInterval->setSuffix(tr8(strings.minutesSuffix));
+    m_rotateInterval->setMinimumWidth(110);
+    rotation->AddRow(tr8(strings.playlistIntervalLabel), QString(), m_rotateInterval);
+    m_rotateShuffle = new Ui::ToggleSwitch();
+    rotation->AddRow(tr8(strings.playlistShuffle), QString(), m_rotateShuffle);
+    layout->addSpacing(8);
+    layout->addWidget(rotation);
 
-    m_rotateShuffle = new QCheckBox(tr8(strings.playlistShuffle));
-    rotationLayout->addWidget(m_rotateShuffle);
+    auto* newButton = new QPushButton(tr8(strings.newPlaylistBtn));
+    Ui::SetGlyph(newButton, Ui::Glyph::Add);
+    connect(newButton, &QPushButton::clicked, this, [this]() { createPlaylist(); });
+    auto* listsHeader = new QHBoxLayout();
+    listsHeader->setContentsMargins(0, 12, 0, 0);
+    listsHeader->addWidget(Ui::Heading(tr8(strings.playlistsHeader), 1.05), 1);
+    listsHeader->addWidget(newButton);
+    layout->addLayout(listsHeader);
 
-    auto* activeRow = new QHBoxLayout();
-    activeRow->addWidget(new QLabel(tr8(strings.activePlaylistLabel)));
-    m_activePlaylist = new QComboBox();
-    activeRow->addWidget(m_activePlaylist, 1);
-    rotationLayout->addLayout(activeRow);
-    rotationLayout->addWidget(makeHint(tr8(strings.playlistHint)));
+    auto* noLists = new Ui::Card();
+    auto* noListsLayout = new QVBoxLayout(noLists);
+    noListsLayout->setContentsMargins(20, 24, 20, 24);
+    noListsLayout->addWidget(Ui::MutedLabel(tr8(strings.noPlaylists)));
+    m_noPlaylists = noLists;
+    layout->addWidget(noLists);
 
-    layout->addWidget(rotationGroup);
+    // Lists on the left, the wallpapers of the selected one on the right.
+    auto* lists = new Ui::Card();
+    m_playlistPanel = lists;
+    auto* listsLayout = new QHBoxLayout(lists);
+    listsLayout->setContentsMargins(12, 12, 18, 14);
+    listsLayout->setSpacing(18);
 
-    auto* listsGroup = new QGroupBox(tr8(strings.playlistsHeader));
-    auto* listsLayout = new QHBoxLayout(listsGroup);
-
-    auto* leftColumn = new QVBoxLayout();
     m_playlists = new QListWidget();
-    connect(m_playlists, &QListWidget::currentRowChanged, this,
-            [this](int) { onPlaylistSelectionChanged(); });
-    leftColumn->addWidget(m_playlists, 1);
+    m_playlists->setProperty("plain", true);
+    m_playlists->setAccessibleName(tr8(strings.playlistsHeader));
+    m_playlists->setFixedWidth(190);
+    connect(m_playlists, &QListWidget::currentRowChanged, this, [this](int) { onPlaylistSelectionChanged(); });
+    listsLayout->addWidget(m_playlists);
 
-    auto* createRow = new QHBoxLayout();
-    m_newPlaylistName = new QLineEdit();
-    m_newPlaylistName->setPlaceholderText(tr8(strings.newPlaylistPlaceholder));
-    createRow->addWidget(m_newPlaylistName, 1);
-    auto* createButton = new QPushButton(tr8(strings.createBtn));
-    connect(createButton, &QPushButton::clicked, this, &SettingsWindow::onCreatePlaylist);
-    createRow->addWidget(createButton);
-    auto* deleteButton = new QPushButton(tr8(strings.deleteBtn));
+    auto* right = new QVBoxLayout();
+    right->setSpacing(8);
+    auto* titleRow = new QHBoxLayout();
+    m_playlistTitle = Ui::Heading(QString(), 1.1);
+    m_playlistTitle->setTextFormat(Qt::PlainText);
+    m_playlistTitle->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    titleRow->addWidget(m_playlistTitle, 1);
+    auto* addButton = new QPushButton(tr8(strings.addBtn));
+    addButton->setToolTip(tr8(strings.addWallpapersBtn));
+    Ui::SetGlyph(addButton, Ui::Glyph::Add);
+    connect(addButton, &QPushButton::clicked, this, &SettingsWindow::onAddToPlaylist);
+    titleRow->addWidget(addButton);
+    auto* deleteButton = new QPushButton();
+    Ui::SetGlyph(deleteButton, Ui::Glyph::Trash);
+    deleteButton->setToolTip(tr8(strings.deletePlaylistBtn));
+    deleteButton->setAccessibleName(tr8(strings.deletePlaylistBtn));
     connect(deleteButton, &QPushButton::clicked, this, &SettingsWindow::onDeletePlaylist);
-    createRow->addWidget(deleteButton);
-    leftColumn->addLayout(createRow);
-    listsLayout->addLayout(leftColumn, 1);
+    titleRow->addWidget(deleteButton);
+    right->addLayout(titleRow);
 
-    auto* rightColumn = new QVBoxLayout();
+    m_playlistEmpty = Ui::MutedLabel(tr8(strings.playlistEmpty));
+    m_playlistEmpty->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_playlistItems = new QListWidget();
+    m_playlistItems->setProperty("plain", true);
+    m_playlistItems->setAccessibleName(tr8(strings.playlistsHeader));
     m_playlistItems->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    rightColumn->addWidget(m_playlistItems, 1);
+    m_playlistItems->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_playlistItems->setMinimumHeight(170);
+    right->addWidget(m_playlistEmpty, 1);
+    right->addWidget(m_playlistItems, 1);
 
-    auto* itemButtons = new QHBoxLayout();
-    auto* addButton = new QPushButton(tr8(strings.addSelectedBtn));
-    connect(addButton, &QPushButton::clicked, this, &SettingsWindow::onAddSelectedToPlaylist);
-    auto* removeButton = new QPushButton(tr8(strings.removeSelectedBtn));
-    connect(removeButton, &QPushButton::clicked, this, &SettingsWindow::onRemoveSelectedFromPlaylist);
-    itemButtons->addWidget(addButton);
-    itemButtons->addWidget(removeButton);
-    itemButtons->addStretch(1);
-    rightColumn->addLayout(itemButtons);
-    listsLayout->addLayout(rightColumn, 2);
-
-    layout->addWidget(listsGroup, 1);
+    m_playlistRemove = new QPushButton(tr8(strings.removeSelectedBtn));
+    m_playlistRemove->setEnabled(false);
+    connect(m_playlistRemove, &QPushButton::clicked, this, &SettingsWindow::onRemoveSelectedFromPlaylist);
+    connect(m_playlistItems, &QListWidget::itemSelectionChanged, this,
+            [this]() { m_playlistRemove->setEnabled(!m_playlistItems->selectedItems().isEmpty()); });
+    right->addWidget(m_playlistRemove, 0, Qt::AlignLeft);
+    listsLayout->addLayout(right, 1);
+    layout->addWidget(lists, 1);
+    layout->addStretch(0);
     return page;
 }
 
@@ -498,9 +732,11 @@ void SettingsWindow::RefreshPlaylists()
     if (!previousSelection.isEmpty()) {
         const auto matches = m_playlists->findItems(previousSelection, Qt::MatchExactly);
         if (!matches.isEmpty()) m_playlists->setCurrentItem(matches.first());
-    } else if (m_playlists->count() > 0) {
-        m_playlists->setCurrentRow(0);
     }
+    if (!m_playlists->currentItem() && m_playlists->count() > 0) m_playlists->setCurrentRow(0);
+
+    m_noPlaylists->setVisible(cfg.playlists.empty());
+    m_playlistPanel->setVisible(!cfg.playlists.empty());
 
     m_loading = false;
     onPlaylistSelectionChanged();
@@ -512,49 +748,68 @@ void SettingsWindow::onPlaylistSelectionChanged()
     m_playlistItems->clear();
 
     const QString name = currentPlaylistName();
-    if (name.isEmpty()) return;
-
-    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
-    const std::string utf8Name = name.toStdString();
-    for (const auto& playlist : cfg.playlists) {
-        if (playlist.name != utf8Name) continue;
-        for (const auto& path : playlist.paths) {
+    m_playlistTitle->setText(name);
+    if (const Config::Playlist* playlist = findPlaylist(name)) {
+        const auto& history = Config::ConfigManager::GetInstance().GetConfig().history;
+        for (const auto& path : playlist->paths) {
+            const auto entry = std::find_if(history.begin(), history.end(),
+                                            [&](const Config::WallpaperHistoryItem& h) { return h.path == path; });
             const QString qpath = QString::fromStdString(path);
-            auto* item = new QListWidgetItem(QFileInfo(qpath).completeBaseName());
+            auto* item = new QListWidgetItem(entry != history.end() ? displayName(*entry)
+                                                                    : QFileInfo(qpath).completeBaseName());
             item->setData(Qt::UserRole, qpath);
             item->setToolTip(qpath);
             m_playlistItems->addItem(item);
         }
-        break;
     }
+    const bool empty = m_playlistItems->count() == 0;
+    m_playlistEmpty->setVisible(empty);
+    m_playlistItems->setVisible(!empty);
+    m_playlistRemove->setVisible(!empty);
+    m_playlistRemove->setEnabled(false);
 }
 
-void SettingsWindow::onCreatePlaylist()
+// Asks for a name and returns it, or an empty string if the user backed out. An existing
+// name selects that list.
+QString SettingsWindow::createPlaylist()
 {
-    const QString name = m_newPlaylistName->text().trimmed();
-    if (name.isEmpty()) return;
+    const auto& strings = Localization::Get();
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(tr8(strings.newPlaylistBtn));
+    dialog.setLabelText(tr8(strings.newPlaylistPlaceholder));
+    dialog.setOkButtonText(tr8(strings.createBtn));
+    dialog.setCancelButtonText(tr8(strings.cancelBtn));
+    if (dialog.exec() != QDialog::Accepted) return {};
+    const QString name = dialog.textValue().trimmed();
+    if (name.isEmpty()) return {};
 
-    auto& manager = Config::ConfigManager::GetInstance();
-    auto& cfg = manager.GetConfig();
-    const std::string utf8Name = name.toStdString();
-
-    const bool exists = std::any_of(cfg.playlists.begin(), cfg.playlists.end(),
-                                    [&](const Config::Playlist& p) { return p.name == utf8Name; });
-    if (exists) return;
-
-    Config::Playlist playlist;
-    playlist.name = utf8Name;
-    cfg.playlists.push_back(std::move(playlist));
-    manager.Save();
-
-    m_newPlaylistName->clear();
+    if (!findPlaylist(name)) {
+        Config::Playlist playlist;
+        playlist.name = name.toStdString();
+        Config::ConfigManager::GetInstance().GetConfig().playlists.push_back(std::move(playlist));
+        saveConfig();
+    }
     RefreshPlaylists();
+    const auto matches = m_playlists->findItems(name, Qt::MatchExactly | Qt::MatchCaseSensitive);
+    if (!matches.isEmpty()) m_playlists->setCurrentItem(matches.first());
+    return name;
 }
 
 void SettingsWindow::onDeletePlaylist()
 {
     const QString name = currentPlaylistName();
     if (name.isEmpty()) return;
+
+    const auto& strings = Localization::Get();
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr8(strings.deletePlaylistBtn));
+    box.setTextFormat(Qt::PlainText);
+    box.setText(tr8(strings.deletePlaylistConfirm).arg(name));
+    auto* accept = box.addButton(tr8(strings.deleteBtn), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(tr8(strings.cancelBtn), QMessageBox::RejectRole));
+    box.exec();
+    if (box.clickedButton() != accept) return;
 
     auto& manager = Config::ConfigManager::GetInstance();
     auto& cfg = manager.GetConfig();
@@ -570,58 +825,64 @@ void SettingsWindow::onDeletePlaylist()
     if (m_app) m_app->RefreshRotationTimer();
 }
 
-void SettingsWindow::onAddSelectedToPlaylist()
+void SettingsWindow::onAddToPlaylist()
 {
-    const QString playlistName = currentPlaylistName();
-    if (playlistName.isEmpty() || !m_library) return;
+    const auto& strings = Localization::Get();
+    const QString name = currentPlaylistName();
+    const Config::Playlist* playlist = findPlaylist(name);
+    if (!playlist) return;
 
-    const QList<QListWidgetItem*> selected = m_library->selectedItems();
-    if (selected.isEmpty()) {
-        const auto& strings = Localization::Get();
-        QMessageBox::information(this, tr8(strings.playlistsHeader), tr8(strings.playlistHint));
-        return;
+    QStringList present;
+    for (const auto& path : playlist->paths) present << QString::fromStdString(path);
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr8(strings.addWallpapersBtn));
+    dialog.resize(760, 560);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(20, 18, 12, 18);
+    layout->setSpacing(12);
+
+    auto* grid = new Ui::WallpaperGrid(Ui::WallpaperGrid::Mode::Picker);
+    fillGrid(grid, present);
+    layout->addWidget(Ui::MutedLabel(tr8(grid->count() > 0 ? strings.pickWallpapers : strings.nothingToAdd)));
+    layout->addWidget(grid, 1);
+
+    auto* buttons = new QDialogButtonBox();
+    QPushButton* accept = Ui::PrimaryButton(tr8(strings.addBtn));
+    accept->setEnabled(false);
+    buttons->addButton(accept, QDialogButtonBox::AcceptRole);
+    buttons->addButton(new QPushButton(tr8(strings.cancelBtn)), QDialogButtonBox::RejectRole);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(grid, &QListWidget::itemSelectionChanged, &dialog,
+            [grid, accept]() { accept->setEnabled(!grid->selectedItems().isEmpty()); });
+
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    QStringList chosen;
+    for (int i = 0; i < grid->count(); ++i) { // library order, not click order
+        if (grid->item(i)->isSelected()) chosen << grid->item(i)->data(Ui::WallpaperGrid::PathRole).toString();
     }
-
-    auto& manager = Config::ConfigManager::GetInstance();
-    auto& cfg = manager.GetConfig();
-    const std::string utf8Name = playlistName.toStdString();
-
-    for (auto& playlist : cfg.playlists) {
-        if (playlist.name != utf8Name) continue;
-        for (const QListWidgetItem* item : selected) {
-            const std::string path = item->data(Qt::UserRole).toString().toStdString();
-            if (std::find(playlist.paths.begin(), playlist.paths.end(), path) == playlist.paths.end()) {
-                playlist.paths.push_back(path);
-            }
-        }
-        break;
+    // Looked up again: rotation or a finished download may have run while the dialog was open.
+    if (Config::Playlist* target = findPlaylist(name)) {
+        addToPlaylist(*target, chosen);
+        saveConfig();
+        onPlaylistSelectionChanged();
     }
-    manager.Save();
-    onPlaylistSelectionChanged();
 }
 
 void SettingsWindow::onRemoveSelectedFromPlaylist()
 {
-    const QString playlistName = currentPlaylistName();
-    if (playlistName.isEmpty() || !m_playlistItems) return;
+    Config::Playlist* playlist = findPlaylist(currentPlaylistName());
+    if (!playlist) return;
 
     const QList<QListWidgetItem*> selected = m_playlistItems->selectedItems();
     if (selected.isEmpty()) return;
-
-    auto& manager = Config::ConfigManager::GetInstance();
-    auto& cfg = manager.GetConfig();
-    const std::string utf8Name = playlistName.toStdString();
-
-    for (auto& playlist : cfg.playlists) {
-        if (playlist.name != utf8Name) continue;
-        for (const QListWidgetItem* item : selected) {
-            const std::string path = item->data(Qt::UserRole).toString().toStdString();
-            playlist.paths.erase(std::remove(playlist.paths.begin(), playlist.paths.end(), path),
-                                 playlist.paths.end());
-        }
-        break;
+    for (const QListWidgetItem* item : selected) {
+        std::erase(playlist->paths, item->data(Qt::UserRole).toString().toStdString());
     }
-    manager.Save();
+    saveConfig();
     onPlaylistSelectionChanged();
 }
 
@@ -634,113 +895,87 @@ void SettingsWindow::onActivePlaylistChanged(int index)
     if (m_app) m_app->RefreshRotationTimer();
 }
 
-// ---------------------------------------------------------------- Settings tab
+// ---------------------------------------------------------------- Settings page
 
-QWidget* SettingsWindow::buildSettingsTab()
+QWidget* SettingsWindow::buildSettingsPage()
 {
     const auto& strings = Localization::Get();
 
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
+    QVBoxLayout* layout = nullptr;
+    QWidget* page = scrollPage(&layout);
+    layout->addLayout(pageHeader(tr8(strings.tabSettings), nullptr));
+
+    const auto addSection = [&](const char* title) {
+        layout->addWidget(sectionTitle(tr8(title)));
+        auto* card = new Ui::Card();
+        layout->addWidget(card);
+        return card;
+    };
+    const auto comboBox = []() {
+        auto* box = new Ui::ComboBox();
+        box->setMinimumWidth(230);
+        return box;
+    };
 
     // Playback
-    auto* playbackGroup = new QGroupBox(tr8(strings.performance));
-    auto* playbackForm = new QFormLayout(playbackGroup);
-
-    m_fitMode = new QComboBox();
+    Ui::Card* playback = addSection(strings.performance);
+    m_fitMode = comboBox();
     m_fitMode->addItem(tr8(strings.fitFill), 0);
     m_fitMode->addItem(tr8(strings.fitFitLetterbox), 1);
     m_fitMode->addItem(tr8(strings.fitStretch), 2);
     m_fitMode->addItem(tr8(strings.fitCenter), 3);
-    playbackForm->addRow(tr8(strings.fitModeLabel), m_fitMode);
+    playback->AddRow(tr8(strings.fitModeLabel), tr8(strings.fitModeDesc), m_fitMode);
 
-    m_maxFps = new QSpinBox();
+    m_maxFps = new Ui::SpinBox();
+    m_maxFps->setMinimumWidth(230);
     m_maxFps->setRange(0, 240);
     m_maxFps->setSpecialValueText(tr8(strings.fpsAuto));
-    playbackForm->addRow(tr8(strings.maxFps), m_maxFps);
+    playback->AddRow(tr8(strings.maxFps), tr8(strings.maxFpsDesc), m_maxFps);
 
-    m_hardwareDecode = new QCheckBox(tr8(strings.hwdecLabel));
-    playbackForm->addRow(QString(), m_hardwareDecode);
-    playbackForm->addRow(QString(), makeHint(tr8(strings.hwdecDesc)));
-    layout->addWidget(playbackGroup);
+    m_hardwareDecode = new Ui::ToggleSwitch();
+    playback->AddRow(tr8(strings.hwdecLabel), tr8(strings.hwdecDesc), m_hardwareDecode);
 
-    // Display method
-    auto* displayGroup = new QGroupBox(tr8(strings.displayGroup));
-    auto* displayLayout = new QVBoxLayout(displayGroup);
+    // Power saving
+    Ui::Card* power = addSection(strings.powerSaving);
+    m_pauseHidden = new Ui::ToggleSwitch();
+    power->AddRow(tr8(strings.pauseHidden), tr8(strings.pauseHiddenDesc), m_pauseHidden);
+    m_pauseBattery = new Ui::ToggleSwitch();
+    power->AddRow(tr8(strings.pauseBattery), tr8(strings.pauseBatteryDesc), m_pauseBattery);
+    m_pauseFullscreen = new Ui::ToggleSwitch();
+    power->AddRow(tr8(strings.pauseFullscreen), tr8(strings.pauseFullscreenDesc), m_pauseFullscreen);
 
-    auto* backendForm = new QFormLayout();
-    m_backend = new QComboBox();
+    // General
+    Ui::Card* general = addSection(strings.systemGroup);
+    m_autostart = new Ui::ToggleSwitch();
+    general->AddRow(tr8(strings.runAtStartup), tr8(strings.runAtStartupDesc), m_autostart);
+    m_language = comboBox();
+    m_language->addItem(tr8(strings.langAuto), QString());
+    m_language->addItem(tr8(strings.langTurkish), QStringLiteral("tr"));
+    m_language->addItem(tr8(strings.langEnglish), QStringLiteral("en"));
+    general->AddRow(tr8(strings.languageLabel), tr8(strings.restartHint), m_language);
+
+    // Display method, last: the automatic choice is right for nearly everyone. The rows
+    // that do not apply to this session are hidden by RefreshPlasmaStatus().
+    Ui::Card* display = addSection(strings.displayGroup);
+    m_backend = comboBox();
     m_backend->addItem(tr8(strings.backendAuto), Config::BackendAuto);
     m_backend->addItem(tr8(strings.backendPlasma), Config::BackendPlasma);
     m_backend->addItem(tr8(strings.backendLayerShell), Config::BackendLayerShell);
-    backendForm->addRow(tr8(strings.backendLabel), m_backend);
+    m_backendRow = display->AddRow(tr8(strings.backendLabel), QString(), m_backend);
 
-    m_layer = new QComboBox();
+    m_layer = comboBox();
     m_layer->addItem(tr8(strings.layerBackground), Config::LayerBackground);
     m_layer->addItem(tr8(strings.layerBottom), Config::LayerBottom);
-    backendForm->addRow(tr8(strings.layerLabel), m_layer);
-    displayLayout->addLayout(backendForm);
+    m_layerRow = display->AddRow(tr8(strings.layerLabel), QString(), m_layer);
 
-    displayLayout->addWidget(makeHint(tr8(strings.backendPlasmaDesc)));
-    displayLayout->addWidget(makeHint(tr8(strings.backendLayerDesc)));
-    displayLayout->addWidget(makeHint(tr8(strings.layerHint)));
-
-    m_plasmaStatus = new QLabel();
-    m_plasmaStatus->setWordWrap(true);
-    displayLayout->addWidget(m_plasmaStatus);
-
-    auto* plasmaButtons = new QHBoxLayout();
     m_plasmaActivate = new QPushButton(tr8(strings.plasmaActivateBtn));
     connect(m_plasmaActivate, &QPushButton::clicked, this, &SettingsWindow::onPlasmaActivate);
     m_plasmaRestore = new QPushButton(tr8(strings.plasmaRestoreBtn));
     connect(m_plasmaRestore, &QPushButton::clicked, this, &SettingsWindow::onPlasmaRestore);
-    plasmaButtons->addWidget(m_plasmaActivate);
-    plasmaButtons->addWidget(m_plasmaRestore);
-    plasmaButtons->addStretch(1);
-    displayLayout->addLayout(plasmaButtons);
-    layout->addWidget(displayGroup);
-
-    // Power saving
-    auto* powerGroup = new QGroupBox(tr8(strings.powerSaving));
-    auto* powerLayout = new QVBoxLayout(powerGroup);
-    m_pauseFullscreen = new QCheckBox(tr8(strings.pauseFullscreen));
-    powerLayout->addWidget(m_pauseFullscreen);
-    powerLayout->addWidget(makeHint(tr8(strings.pauseFullscreenDesc)));
-    m_pauseBattery = new QCheckBox(tr8(strings.pauseBattery));
-    powerLayout->addWidget(m_pauseBattery);
-    powerLayout->addWidget(makeHint(tr8(strings.pauseBatteryDesc)));
-    m_pauseHidden = new QCheckBox(tr8(strings.pauseHidden));
-    powerLayout->addWidget(m_pauseHidden);
-    powerLayout->addWidget(makeHint(tr8(strings.pauseHiddenDesc)));
-    layout->addWidget(powerGroup);
-
-    // System
-    auto* systemGroup = new QGroupBox(tr8(strings.systemGroup));
-    auto* systemLayout = new QVBoxLayout(systemGroup);
-    m_autostart = new QCheckBox(tr8(strings.runAtStartup));
-    systemLayout->addWidget(m_autostart);
-    systemLayout->addWidget(makeHint(tr8(strings.runAtStartupDesc)));
-
-    auto* languageRow = new QHBoxLayout();
-    languageRow->addWidget(new QLabel(tr8(strings.languageLabel)));
-    m_language = new QComboBox();
-    m_language->addItem(tr8(strings.langAuto), QString());
-    m_language->addItem(tr8(strings.langTurkish), QStringLiteral("tr"));
-    m_language->addItem(tr8(strings.langEnglish), QStringLiteral("en"));
-    languageRow->addWidget(m_language);
-    languageRow->addStretch(1);
-    systemLayout->addLayout(languageRow);
-    systemLayout->addWidget(makeHint(tr8(strings.restartHint)));
-    layout->addWidget(systemGroup);
+    m_plasmaRow = display->AddRow(tr8(strings.plasmaRowTitle), QString(), m_plasmaActivate, m_plasmaRestore);
 
     layout->addStretch(1);
-
-    // The tab is taller than the window on small screens, so it scrolls.
-    auto* scrollArea = new QScrollArea();
-    scrollArea->setWidgetResizable(true);
-    scrollArea->setFrameShape(QFrame::NoFrame);
-    scrollArea->setWidget(page);
-    return scrollArea;
+    return page;
 }
 
 void SettingsWindow::loadSettingsIntoUi()
@@ -835,22 +1070,27 @@ void SettingsWindow::connectSettingSignals()
 
 void SettingsWindow::RefreshPlasmaStatus()
 {
-    if (!m_plasmaStatus) return;
+    if (!m_plasmaRow) return;
     const auto& strings = Localization::Get();
 
+    const bool layerShell = m_app && m_app->EffectiveBackend() == Config::BackendLayerShell;
+    m_backendRow->SetDescription(tr8(layerShell ? strings.backendLayerDesc : strings.backendPlasmaDesc));
+
+    m_layerRow->setVisible(layerShell);
+    // The layer only has a catch on Plasma, where neither choice is behind the icons.
+    m_layerRow->SetDescription(PlasmaIntegration::IsPlasmaSession() ? tr8(strings.layerHint) : QString());
+
     const bool plasma = PlasmaIntegration::IsPlasmaSession() && PlasmaIntegration::IsPlasmaShellRunning();
+    m_plasmaRow->setVisible(plasma || !layerShell);
     m_plasmaActivate->setEnabled(plasma);
-    m_plasmaRestore->setEnabled(plasma);
 
-    if (!plasma) {
-        m_plasmaStatus->setText(tr8(strings.plasmaNotRunning));
-        return;
-    }
-    m_plasmaStatus->setText(PlasmaIntegration::IsActive() ? tr8(strings.plasmaActive)
-                                                          : tr8(strings.plasmaInactive));
-
-    const bool layerShellBackend = m_app && m_app->EffectiveBackend() == Config::BackendLayerShell;
-    m_layer->setEnabled(layerShellBackend);
+    const bool active = plasma && PlasmaIntegration::IsActive();
+    m_plasmaActivate->setVisible(!active);
+    m_plasmaRestore->setVisible(active);
+    m_plasmaRow->SetDescription(tr8(!plasma  ? strings.plasmaNotRunning
+                                    : active ? strings.plasmaActive
+                                             : strings.plasmaInactive));
+    if (QWidget* card = m_plasmaRow->parentWidget()) card->update(); // dividers
 }
 
 void SettingsWindow::onPlasmaActivate()
@@ -880,98 +1120,84 @@ void SettingsWindow::onPlasmaRestore()
     RefreshPlasmaStatus();
 }
 
-// ---------------------------------------------------------------- About tab
+// ---------------------------------------------------------------- About page
 
-QWidget* SettingsWindow::buildAboutTab()
+QWidget* SettingsWindow::buildAboutPage()
 {
     const auto& strings = Localization::Get();
 
-    auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
+    QVBoxLayout* layout = nullptr;
+    QWidget* page = scrollPage(&layout);
+    layout->addLayout(pageHeader(tr8(strings.tabAbout), nullptr));
+    layout->addSpacing(8);
 
-    auto* title = new QLabel(tr8(strings.aboutTitle));
-    QFont titleFont = title->font();
-    titleFont.setBold(true);
-    titleFont.setPointSizeF(titleFont.pointSizeF() * 1.3);
-    title->setFont(titleFont);
-    layout->addWidget(title);
+    auto* about = new Ui::Card();
+    m_link = new QLabel(); // filled in by applyTheme(), which knows the link colour
+    m_link->setOpenExternalLinks(true);
+    about->AddRow(QStringLiteral("%1 %2").arg(tr8(strings.appName), m_app->GetUpdater()->CurrentVersion()),
+                  tr8(strings.aboutBody), m_link);
+    auto* openFolder = new QPushButton(tr8(strings.openFolderBtn));
+    connect(openFolder, &QPushButton::clicked, this, []() {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(Config::ConfigDir())));
+    });
+    about->AddRow(tr8(strings.configFile), QString::fromStdString(Config::ConfigManager::GetInstance().Path()),
+                  openFolder);
+    layout->addWidget(about);
 
-    layout->addWidget(new QLabel(tr8(strings.aboutBody)));
-    layout->addWidget(new QLabel(QStringLiteral("%1: %2")
-                                     .arg(tr8(strings.versionLabel), m_app->GetUpdater()->CurrentVersion())));
-
-    auto* link = new QLabel(QStringLiteral("<a href=\"https://github.com/hamer1818/wallpaper-anim\">%1</a>")
-                                .arg(tr8(strings.projectPage)));
-    link->setOpenExternalLinks(true);
-    layout->addWidget(link);
-
-    layout->addWidget(buildUpdateGroup());
-
-    layout->addWidget(makeHint(QStringLiteral("config: %1")
-                                   .arg(QString::fromStdString(
-                                       Config::ConfigManager::GetInstance().Path()))));
+    layout->addWidget(sectionTitle(tr8(strings.updateGroup)));
+    layout->addWidget(buildUpdateCard());
     layout->addStretch(1);
     return page;
 }
 
-QWidget* SettingsWindow::buildUpdateGroup()
+QWidget* SettingsWindow::buildUpdateCard()
 {
     const auto& strings = Localization::Get();
     Updater* updater = m_app->GetUpdater();
 
-    auto* group = new QGroupBox(tr8(strings.updateGroup));
-    auto* layout = new QVBoxLayout(group);
-
-    auto* buttons = new QHBoxLayout();
+    auto* card = new Ui::Card();
     m_updateCheck = new QPushButton(tr8(strings.updateCheckBtn));
     connect(m_updateCheck, &QPushButton::clicked, m_app, &App::CheckForUpdates);
-    buttons->addWidget(m_updateCheck);
-    m_updateInstall = new QPushButton();
+    m_updateInstall = Ui::PrimaryButton(QString());
     connect(m_updateInstall, &QPushButton::clicked, this, &SettingsWindow::PromptUpdate);
-    buttons->addWidget(m_updateInstall);
-    buttons->addStretch(1);
-    layout->addLayout(buttons);
+    m_updateRow = card->AddRow(tr8(strings.updateRowTitle), QString(), m_updateCheck, m_updateInstall);
 
     m_updateProgress = new QProgressBar();
-    m_updateProgress->setVisible(false);
-    layout->addWidget(m_updateProgress);
+    m_updateProgress->setTextVisible(false);
+    m_updateProgress->setFixedWidth(200);
+    m_updateProgressRow = card->AddRow(tr8(strings.updateProgressTitle), QString(), m_updateProgress);
 
-    m_updateStatus = new QLabel();
-    m_updateStatus->setWordWrap(true);
-    layout->addWidget(m_updateStatus);
-
-    m_updateAuto = new QCheckBox(tr8(strings.updateAuto));
+    m_updateAuto = new Ui::ToggleSwitch();
     m_updateAuto->setChecked(Config::ConfigManager::GetInstance().GetConfig().autoUpdateCheck);
     connect(m_updateAuto, &QCheckBox::toggled, this, [this](bool checked) {
         Config::ConfigManager::GetInstance().GetConfig().autoUpdateCheck = checked;
         saveConfig();
     });
-    layout->addWidget(m_updateAuto);
-    layout->addWidget(makeHint(tr8(strings.updateAutoDesc)));
+    card->AddRow(tr8(strings.updateAuto), tr8(strings.updateAutoDesc), m_updateAuto);
 
     connect(updater, &Updater::checkStarted, this, [this]() {
         refreshUpdateUi();
-        m_updateStatus->setText(tr8(Localization::Get().updateChecking));
+        m_updateRow->SetDescription(tr8(Localization::Get().updateChecking));
     });
     connect(updater, &Updater::updateFound, this, &SettingsWindow::refreshUpdateUi);
     connect(updater, &Updater::upToDate, this, [this]() {
         refreshUpdateUi();
-        m_updateStatus->setText(tr8(Localization::Get().updateNone));
+        m_updateRow->SetDescription(tr8(Localization::Get().updateNone));
     });
     connect(updater, &Updater::checkFailed, this, [this](const QString& message) {
         refreshUpdateUi();
-        m_updateStatus->setText(tr8(Localization::Get().updateCheckFailed).arg(message));
+        m_updateRow->SetDescription(tr8(Localization::Get().updateCheckFailed).arg(message));
     });
     connect(updater, &Updater::downloadProgress, this, [this](int percent) {
         refreshUpdateUi();
         m_updateProgress->setRange(0, 100);
         m_updateProgress->setValue(percent);
-        m_updateProgress->setVisible(true);
-        m_updateStatus->setText(tr8(Localization::Get().updateDownloading));
+        m_updateProgressRow->setVisible(true);
+        m_updateRow->SetDescription(tr8(Localization::Get().updateDownloading));
     });
     connect(updater, &Updater::installing, this, [this]() {
         m_updateProgress->setRange(0, 0); // pacman gives no usable percentage
-        m_updateStatus->setText(tr8(Localization::Get().updateInstalling));
+        m_updateRow->SetDescription(tr8(Localization::Get().updateInstalling));
     });
     connect(updater, &Updater::installFailed, this, [this](const QString& message) {
         refreshUpdateUi();
@@ -979,7 +1205,7 @@ QWidget* SettingsWindow::buildUpdateGroup()
     });
 
     refreshUpdateUi();
-    return group;
+    return card;
 }
 
 // Resting state: which buttons apply, and whether a known update is waiting. The signal
@@ -994,9 +1220,9 @@ void SettingsWindow::refreshUpdateUi()
     m_updateInstall->setVisible(available.has_value());
     m_updateInstall->setText(tr8(updater->CanInstall() ? Localization::Get().updateInstallBtn
                                                       : Localization::Get().updateOpenPageBtn));
-    m_updateProgress->setVisible(false);
-    m_updateStatus->setText(available ? tr8(Localization::Get().updateAvailable).arg(available->version)
-                                      : QString());
+    m_updateProgressRow->setVisible(false);
+    m_updateRow->SetDescription(available ? tr8(Localization::Get().updateAvailable).arg(available->version)
+                                      : tr8(Localization::Get().updateIdle));
 }
 
 void SettingsWindow::PromptUpdate()
@@ -1028,7 +1254,7 @@ void SettingsWindow::PromptUpdate()
 
     if (box.clickedButton() == accept) {
         if (canInstall) {
-            m_tabs->setCurrentIndex(m_tabs->count() - 1); // About: progress shows there
+            showPage(Page::About); // progress shows there
             updater->Install();
         } else {
             QDesktopServices::openUrl(available->pageUrl);

@@ -18,9 +18,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
     {
         MainWindow();
 
-        void Tab_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void Nav_SelectionChanged(winrt::Microsoft::UI::Xaml::Controls::NavigationView const& sender, winrt::Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const& e);
+        void BtnGoToAdd_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void LibraryGridView_ItemClick(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::ItemClickEventArgs const& e);
-        void BtnDeleteWallpaper_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         winrt::fire_and_forget BtnBrowse_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BtnDownload_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void TglBattery_Toggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -33,17 +33,40 @@ namespace winrt::WallpaperAnimWinUI::implementation
         void TglShuffle_Toggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void CmbPlaylistInterval_SelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
         void CmbActivePlaylist_SelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
-        void BtnCreatePlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
-        void BtnDeletePlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
-        void BtnTogglePlaylistItem_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::fire_and_forget BtnCreatePlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        winrt::fire_and_forget BtnDeletePlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void LstPlaylists_SelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        void LstPlaylistItems_SelectionChanged(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
+        winrt::fire_and_forget BtnAddToPlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void BtnRemoveFromPlaylist_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BtnUpdate_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BtnUpdateDetails_Click(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void TglAutoUpdate_Toggled(winrt::Windows::Foundation::IInspectable const& sender, winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void OnAppWindowClosing(winrt::Microsoft::UI::Windowing::AppWindow const& sender, winrt::Microsoft::UI::Windowing::AppWindowClosingEventArgs const& args);
         winrt::fire_and_forget ShowMinimizeWarningDialog();
 
+        // Moves the "in use" mark to config.lastVideoPath. App calls it when auto-rotation
+        // switches the wallpaper.
+        void UpdateActiveCard();
+
     private:
+        void NavigateTo(winrt::Microsoft::UI::Xaml::Controls::NavigationViewItem const& item);
+        void SetInitialSize();
+        void ApplyWallpaper(std::wstring const& path);
+
         void RefreshLibrary();
+        winrt::Microsoft::UI::Xaml::Controls::MenuFlyout BuildCardMenu(std::wstring const& path);
+        winrt::fire_and_forget ConfirmRemoveWallpaper(std::wstring path);
+        void RemoveWallpaper(std::wstring const& path);
+        winrt::fire_and_forget AddToNewPlaylist(std::wstring path);
+
+        // Both resolve to "no" when the dialog could not be shown.
+        winrt::Windows::Foundation::IAsyncOperation<bool> Confirm(winrt::hstring title, winrt::hstring body, winrt::hstring action);
+        winrt::Windows::Foundation::IAsyncOperation<winrt::hstring> AskPlaylistName();
+        void CreatePlaylist(std::wstring const& name);
+        void ShowSelectedPlaylist();
+        std::wstring SelectedPlaylistName();
+        void SetDownloadStatus(winrt::hstring const& text);
         void RefreshPlaylistUI();
         void LoadLocalization();
         HWND GetWindowHandle();
@@ -77,7 +100,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_updateTimer{ nullptr };
         std::atomic<bool> m_isDownloading{ false };
         bool m_minimizeDialogOpen{ false };
-        bool m_suppressPlaylistEvents{ false }; // guards programmatic ComboBox updates
+        bool m_updatingUi{ false }; // guards programmatic ComboBox/ListView updates
     };
 }
 namespace winrt::WallpaperAnimWinUI::factory_implementation

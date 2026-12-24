@@ -66,7 +66,7 @@ Two backends cover the two ways a Wayland desktop can put pixels behind the icon
 
 - **KDE Plasma** — a small QML wallpaper plugin runs inside plasmashell, so icons and
   widgets stay on top. Applying a wallpaper switches the desktop over automatically;
-  *Settings → Display Method* can hand it back to Plasma's own wallpaper. (An outside
+  *Settings → Advanced* can hand it back to Plasma's own wallpaper. (An outside
   layer-shell surface cannot work on KDE: on the background layer KWin stacks it beneath
   plasmashell's opaque desktop window, and on the bottom layer it covers the icons.)
 - **wlroots compositors** (Hyprland, Sway, …) — a `zwlr_layer_shell_v1` background

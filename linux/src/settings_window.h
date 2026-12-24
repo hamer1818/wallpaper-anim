@@ -5,18 +5,26 @@
 class App;
 class YoutubeDownloader;
 
+class QButtonGroup;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
-class QTabWidget;
+class QStackedWidget;
+
+namespace Ui {
+    class SettingRow;
+    class WallpaperGrid;
+}
 
 // Qt Widgets replacement for the WinUI 3 MainWindow: library, add-new, playlists,
 // settings and about, all writing to the same config.json the Windows build uses.
+// Colours, icons and custom controls live in ui_theme.* and ui_widgets.*.
 class SettingsWindow : public QWidget {
     Q_OBJECT
 
@@ -35,45 +43,58 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private Q_SLOTS:
-    void onApplySelected();
-    void onRemoveSelected();
     void onBrowseFile();
     void onDownloadClicked();
     void onDownloadProgress(int percent, const QString& statusLine);
     void onDownloadFinished(const QString& filePath, const QString& title);
     void onDownloadFailed(const QString& message);
-    void onCreatePlaylist();
     void onDeletePlaylist();
     void onPlaylistSelectionChanged();
-    void onAddSelectedToPlaylist();
+    void onAddToPlaylist();
     void onRemoveSelectedFromPlaylist();
     void onActivePlaylistChanged(int index);
     void onPlasmaActivate();
     void onPlasmaRestore();
 
 private:
-    QWidget* buildLibraryTab();
-    QWidget* buildAddTab();
-    QWidget* buildPlaylistTab();
-    QWidget* buildSettingsTab();
-    QWidget* buildAboutTab();
-    QWidget* buildUpdateGroup();
+    enum class Page { Library, Add, Playlists, Settings, About };
+
+    QWidget* buildSidebar();
+    QWidget* buildLibraryPage();
+    QWidget* buildAddPage();
+    QWidget* buildPlaylistPage();
+    QWidget* buildSettingsPage();
+    QWidget* buildAboutPage();
+    QWidget* buildUpdateCard();
+    void showPage(Page page);
+    void applyTheme();
     void refreshUpdateUi();
 
     void loadSettingsIntoUi();
     void connectSettingSignals();
     void saveConfig();
-    QString selectedLibraryPath() const;
+
+    // Lists the library in `grid`, leaving out `excluded` paths.
+    void fillGrid(Ui::WallpaperGrid* grid, const QStringList& excluded);
+    QStringList selectedLibraryPaths() const;
+    void showLibraryMenu(QListWidgetItem* item, const QPoint& globalPos);
+    void applyFromLibrary(const QString& path);
+    bool applyWallpaper(const QString& path, bool moveToFront);
+    void removeFromLibrary(const QStringList& paths);
+    void setDownloadStatus(const QString& text);
+    QString createPlaylist();
     QString currentPlaylistName() const;
 
     App* m_app = nullptr;
-    QTabWidget* m_tabs = nullptr;
+    QStackedWidget* m_pages = nullptr;
+    QButtonGroup* m_nav = nullptr;
 
     // Library
-    QListWidget* m_library = nullptr;
-    QLabel* m_libraryEmptyLabel = nullptr;
+    QLabel* m_libraryHint = nullptr;
+    QStackedWidget* m_libraryStack = nullptr; // the grid, or the "nothing here yet" page
+    Ui::WallpaperGrid* m_library = nullptr;
 
-    // Add new
+    // Add
     QLineEdit* m_urlEdit = nullptr;
     QPushButton* m_downloadButton = nullptr;
     QProgressBar* m_downloadProgress = nullptr;
@@ -81,9 +102,13 @@ private:
     YoutubeDownloader* m_downloader = nullptr;
 
     // Playlists
+    QWidget* m_noPlaylists = nullptr;
+    QWidget* m_playlistPanel = nullptr;
     QListWidget* m_playlists = nullptr;
+    QLabel* m_playlistTitle = nullptr;
+    QLabel* m_playlistEmpty = nullptr;
     QListWidget* m_playlistItems = nullptr;
-    QLineEdit* m_newPlaylistName = nullptr;
+    QPushButton* m_playlistRemove = nullptr;
     QComboBox* m_activePlaylist = nullptr;
     QCheckBox* m_rotateEnabled = nullptr;
     QSpinBox* m_rotateInterval = nullptr;
@@ -100,15 +125,19 @@ private:
     QComboBox* m_language = nullptr;
     QComboBox* m_backend = nullptr;
     QComboBox* m_layer = nullptr;
-    QLabel* m_plasmaStatus = nullptr;
+    Ui::SettingRow* m_backendRow = nullptr;
+    Ui::SettingRow* m_layerRow = nullptr;
+    Ui::SettingRow* m_plasmaRow = nullptr;
     QPushButton* m_plasmaActivate = nullptr;
     QPushButton* m_plasmaRestore = nullptr;
 
-    // Updates
+    // About and updates
+    QLabel* m_link = nullptr;
+    Ui::SettingRow* m_updateRow = nullptr; // its description is the update status
+    Ui::SettingRow* m_updateProgressRow = nullptr;
     QPushButton* m_updateCheck = nullptr;
     QPushButton* m_updateInstall = nullptr;
     QProgressBar* m_updateProgress = nullptr;
-    QLabel* m_updateStatus = nullptr;
     QCheckBox* m_updateAuto = nullptr;
 
     bool m_loading = false;

@@ -255,12 +255,7 @@ void App::onScreenRemoved(QScreen* screen)
     if (EffectiveBackend() == Config::BackendLayerShell) RebuildSurfaces();
 }
 
-bool App::ApplyWallpaper(const QString& path, QString* errorOut)
-{
-    return applyWallpaper(path, true, errorOut);
-}
-
-bool App::applyWallpaper(const QString& path, bool moveToFront, QString* errorOut)
+bool App::ApplyWallpaper(const QString& path, QString* errorOut, bool moveToFront)
 {
     if (path.isEmpty()) return false;
     if (!QFileInfo::exists(path)) {
@@ -453,7 +448,7 @@ QStringList App::rotationCandidates() const
 void App::onRotationTimeout()
 {
     // Applying a wallpaper takes over the Plasma desktop, so a timer must not do it once
-    // the user has handed the desktop back ("Restore Plasma wallpaper").
+    // the user has handed the desktop back ("Restore original").
     if (EffectiveBackend() == Config::BackendPlasma
         && !Config::ConfigManager::GetInstance().GetConfig().plasmaWallpaperActive) {
         return;
@@ -487,7 +482,7 @@ void App::NextWallpaper()
         // The library order must not change here: with every applied wallpaper moved to
         // the front, "the one after the current one" is always the previous wallpaper and
         // the rotation only ever alternates between two of them.
-        if (applyWallpaper(next, false, nullptr)) return;
+        if (ApplyWallpaper(next, nullptr, false)) return;
         // Media accepted, but plasmashell could not be switched: the next entry would hit
         // the same wall.
         if (CurrentWallpaper() == next) return;
