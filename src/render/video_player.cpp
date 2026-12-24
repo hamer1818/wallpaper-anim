@@ -287,6 +287,11 @@ namespace Render {
         }
         if (FAILED(hr)) return false;
 
+        // A wallpaper is silent. Audio streams are selected by default, and since nobody reads
+        // them the reader would keep queueing their samples in memory for the whole file.
+        m_sourceReader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        m_sourceReader->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+
         ComPtr<IMFMediaType> mediaType;
         hr = MFCreateMediaType(&mediaType);
         if (FAILED(hr)) return false;

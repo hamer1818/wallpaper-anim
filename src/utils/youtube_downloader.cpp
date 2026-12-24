@@ -51,6 +51,13 @@ namespace {
         return L" -- \"" + w + L"\"";
     }
 
+    // yt-dlp with the options every call needs. --no-playlist picks the video out of a
+    // "watch?v=...&list=..." link; --playlist-items covers links to a playlist itself, which
+    // would otherwise be fetched (and downloaded) in full.
+    std::wstring YtDlpCommand() {
+        return L"\"" + GetYtDlpPathW() + L"\" --no-playlist --playlist-items 1";
+    }
+
     CmdResult RunCommandHidden(const std::wstring& cmd, std::function<void(const std::string&)> onLine = nullptr) {
         CmdResult res = { -1, "" };
         SECURITY_ATTRIBUTES sa;
@@ -137,7 +144,7 @@ namespace Utils {
                 return;
             }
 
-            std::wstring cmd = L"\"" + GetYtDlpPathW() + L"\" -J --no-playlist --no-warnings" + UrlArg(url);
+            std::wstring cmd = YtDlpCommand() + L" -J --no-warnings" + UrlArg(url);
             
             CmdResult execRes = RunCommandHidden(cmd);
             if (execRes.exitCode == -1 && execRes.output.empty()) {
@@ -161,6 +168,11 @@ namespace Utils {
                 }
 
                 json j = json::parse(result);
+                // A playlist link describes the list; the video is its first entry.
+                if (j.contains("entries") && j["entries"].is_array() && !j["entries"].empty()) {
+                    json first = j["entries"][0];
+                    j = std::move(first);
+                }
                 std::string title = j.value("title", "Unknown Title");
                 std::vector<YouTubeResolution> resolutions;
 
@@ -223,7 +235,7 @@ namespace Utils {
                 return;
             }
 
-            const std::wstring ytDlp = L"\"" + GetYtDlpPathW() + L"\" --no-playlist";
+            const std::wstring ytDlp = YtDlpCommand();
 
             // Merging separate video+audio streams requires ffmpeg. When it ships next to
             // us we can grab the best H.264 up to the height cap and merge; without it we
