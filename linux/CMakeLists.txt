@@ -39,6 +39,8 @@ add_executable(wallpaperanim
     src/autostart.cpp
     src/updater.cpp
     src/settings_window.cpp
+    src/ui_theme.cpp
+    src/ui_widgets.cpp
 )
 
 target_include_directories(wallpaperanim PRIVATE

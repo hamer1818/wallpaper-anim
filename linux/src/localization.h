@@ -13,20 +13,26 @@ namespace Localization {
     struct Strings {
         // Window / tray
         const char* appName;
-        const char* settingsTitle;
         const char* tabLibrary;
         const char* tabAddNew;
         const char* tabPlaylists;
         const char* tabSettings;
         const char* tabAbout;
+        const char* librarySubtitle;
+        const char* emptyTitle;
 
         // Library
-        const char* yourWallpapers;
         const char* noHistory;
+        const char* inUse;
+        const char* fileMissing;
+        const char* typeShader;
         const char* applyBtn;
         const char* remove;
         const char* removeConfirmTitle;
         const char* removeConfirmBody;
+        const char* removeConfirmMany;
+        const char* removeConfirmFiles;
+        const char* addSubtitle;
 
         // Add new
         const char* localFile;
@@ -48,8 +54,10 @@ namespace Localization {
         // Settings - playback
         const char* performance;
         const char* maxFps;
+        const char* maxFpsDesc;
         const char* fpsAuto;
         const char* fitModeLabel;
+        const char* fitModeDesc;
         const char* fitFill;
         const char* fitFitLetterbox;
         const char* fitStretch;
@@ -88,6 +96,7 @@ namespace Localization {
         const char* layerBackground;
         const char* layerBottom;
         const char* layerHint;
+        const char* plasmaRowTitle;
         const char* plasmaActivateBtn;
         const char* plasmaRestoreBtn;
         const char* plasmaActive;
@@ -100,11 +109,21 @@ namespace Localization {
         const char* playlistDesc;
         const char* playlistShuffle;
         const char* playlistIntervalLabel;
+        const char* minutesSuffix;
         const char* playlistsHeader;
         const char* activePlaylistLabel;
         const char* newPlaylistPlaceholder;
+        const char* newPlaylistBtn;
         const char* createBtn;
         const char* deleteBtn;
+        const char* deletePlaylistBtn;
+        const char* deletePlaylistConfirm;
+        const char* noPlaylists;
+        const char* playlistEmpty;
+        const char* addWallpapersBtn;
+        const char* pickWallpapers;
+        const char* nothingToAdd;
+        const char* addBtn;
         const char* playlistHint;
         const char* allLibraryItem;
         const char* addSelectedBtn;
@@ -119,13 +138,16 @@ namespace Localization {
         const char* trayTooltip;
 
         // About
-        const char* aboutTitle;
         const char* aboutBody;
-        const char* versionLabel;
         const char* projectPage;
+        const char* configFile;
+        const char* openFolderBtn;
 
         // Updates
         const char* updateGroup;
+        const char* updateRowTitle;
+        const char* updateIdle;
+        const char* updateProgressTitle;
         const char* updateCheckBtn;
         const char* updateChecking;
         const char* updateNone;
@@ -153,6 +175,7 @@ namespace Localization {
         // Common / errors
         const char* errorTitle;
         const char* okBtn;
+        const char* cancelBtn;
         const char* closeBtn;
         const char* mediaLoadFailedTitle;
         const char* mediaLoadFailed;
@@ -177,30 +200,36 @@ namespace Localization {
     inline const Strings& Get() {
         static const Strings tr = {
             .appName = "WallpaperAnim",
-            .settingsTitle = "WallpaperAnim Ayarları",
             .tabLibrary = "Kitaplık",
-            .tabAddNew = "Yeni Ekle",
-            .tabPlaylists = "Oynatma Listeleri",
+            .tabAddNew = "Duvar kağıdı ekle",
+            .tabPlaylists = "Oynatma listeleri",
             .tabSettings = "Ayarlar",
             .tabAbout = "Hakkında",
+            .librarySubtitle = "Uygulamak için bir duvar kağıdına tıklayın.",
+            .emptyTitle = "Kitaplığınız boş",
 
-            .yourWallpapers = "Duvar Kağıtlarınız",
-            .noHistory = "Henüz duvar kağıdı eklenmemiş. \"Yeni Ekle\" sekmesinden başlayın.",
+            .noHistory = "Bilgisayarınızdan bir dosya seçin veya bir YouTube videosu indirin.",
+            .inUse = "Kullanımda",
+            .fileMissing = "Dosya bulunamadı",
+            .typeShader = "Gölgelendirici",
             .applyBtn = "Uygula",
-            .remove = "Kaldır",
+            .remove = "Kitaplıktan kaldır",
             .removeConfirmTitle = "Kaldırılsın mı?",
-            .removeConfirmBody = "Bu duvar kağıdı kitaplıktan kaldırılacak. Devam edilsin mi?",
+            .removeConfirmBody = "Bu duvar kağıdı kitaplıktan kaldırılsın mı?",
+            .removeConfirmMany = "%1 duvar kağıdı kitaplıktan kaldırılsın mı?",
+            .removeConfirmFiles = "Kendi dosyalarınız silinmez. Uygulamanın indirdiği videolar diskten de silinir.",
+            .addSubtitle = "Eklediğiniz duvar kağıdı hemen uygulanır ve kitaplığınıza kaydedilir.",
 
-            .localFile = "Yerel Dosya",
-            .localFileDesc = "Bilgisayarınızdaki bir video, GIF veya GLSL gölgelendirici dosyasını seçin.",
-            .browseBtn = "Gözat",
+            .localFile = "Bilgisayardan seç",
+            .localFileDesc = "Video, GIF veya GLSL gölgelendirici dosyası.",
+            .browseBtn = "Dosya seç",
             .fileDialogTitle = "Duvar kağıdı seç",
             .fileDialogFilter = "Desteklenen dosyalar (*.mp4 *.mkv *.webm *.mov *.avi *.gif *.glsl *.frag);;Tüm dosyalar (*)",
-            .youtubeVideo = "YouTube Videosu",
-            .youtubeDesc = "Bağlantıyı yapıştırın; video indirilip kitaplığa eklenir (yt-dlp gerekir).",
+            .youtubeVideo = "YouTube'dan indir",
+            .youtubeDesc = "Video bağlantısını yapıştırın.",
             .urlLabel = "Bağlantı",
             .youtubePlaceholder = "https://www.youtube.com/watch?v=...",
-            .downloadPlayBtn = "İndir ve Uygula",
+            .downloadPlayBtn = "İndir ve uygula",
             .downloadStarting = "İndirme başlatılıyor...",
             .downloading = "İndiriliyor",
             .downloadComplete = "İndirme tamamlandı",
@@ -209,8 +238,10 @@ namespace Localization {
 
             .performance = "Oynatma",
             .maxFps = "Azami FPS",
+            .maxFpsDesc = "Düşük değer daha az kaynak kullanır.",
             .fpsAuto = "Otomatik (kaynak hızı)",
             .fitModeLabel = "Ekrana sığdırma",
+            .fitModeDesc = "Görüntü oranı ekranınızdan farklı olduğunda uygulanır.",
             .fitFill = "Doldur (kırp)",
             .fitFitLetterbox = "Sığdır (siyah bant)",
             .fitStretch = "Uzat (oranı boz)",
@@ -218,15 +249,15 @@ namespace Localization {
             .hwdecLabel = "Donanım hızlandırmalı çözme",
             .hwdecDesc = "GPU ile video çözme (NVDEC/VAAPI). Sorun yaşarsanız kapatın.",
 
-            .powerSaving = "Güç Tasarrufu",
-            .pauseFullscreen = "Ekran koruyucuyu engelleyen uygulamada duraklat",
-            .pauseFullscreenDesc = "Wayland başka pencereleri incelemeye izin vermediği için bu, ekran koruyucu/uyku engellemesine bakar. Tarayıcılar ve uzak masaüstü araçları da bunu tuttuğu için varsayılan olarak kapalıdır; \"Görünmezken duraklat\" daha isabetlidir.",
+            .powerSaving = "Güç tasarrufu",
+            .pauseFullscreen = "Ekran açık tutulurken duraklat",
+            .pauseFullscreenDesc = "Video oynatıcı, tarayıcı veya uzak masaüstü gibi uygulamalar ekranı açık tutarken duraklatır.",
             .pauseBattery = "Pilde duraklat",
             .pauseBatteryDesc = "Dizüstü bilgisayar prizden çıkınca oynatmayı durdurur.",
             .pauseHidden = "Görünmezken duraklat",
             .pauseHiddenDesc = "Duvar kağıdı tamamen pencerelerle kaplıyken çözme işini durdurur.",
 
-            .systemGroup = "Sistem",
+            .systemGroup = "Genel",
             .runAtStartup = "Açılışta başlat",
             .runAtStartupDesc = "Oturum açıldığında WallpaperAnim'i otomatik çalıştırır.",
             .languageLabel = "Dil",
@@ -235,34 +266,45 @@ namespace Localization {
             .langEnglish = "English",
             .restartHint = "Değişiklik uygulamayı yeniden başlattığınızda etkinleşir.",
 
-            .displayGroup = "Görüntüleme Yöntemi",
-            .backendLabel = "Arka uç",
+            .displayGroup = "Gelişmiş",
+            .backendLabel = "Görüntüleme yöntemi",
             .backendAuto = "Otomatik",
-            .backendPlasma = "Plasma duvar kağıdı eklentisi",
-            .backendLayerShell = "Wayland layer-shell yüzeyi",
-            .backendPlasmaDesc = "KDE Plasma için önerilir: masaüstü simgelerinin ve bileşenlerinin arkasına çizer.",
-            .backendLayerDesc = "Hyprland, Sway ve diğer wlroots tabanlı derleyiciler için.",
+            .backendPlasma = "Plasma eklentisi",
+            .backendLayerShell = "Wayland katmanı",
+            .backendPlasmaDesc = "Masaüstü simgelerinin arkasına çizer. KDE Plasma içindir.",
+            .backendLayerDesc = "Hyprland, Sway ve benzeri masaüstleri içindir.",
             .layerLabel = "Katman",
-            .layerBackground = "Arka plan (her şeyin altında)",
-            .layerBottom = "Alt katman (masaüstünün üstünde)",
-            .layerHint = "Plasma'da arka plan katmanı masaüstünün altında kaldığı için görünmez; alt katman ise simgeleri kapatır.",
-            .plasmaActivateBtn = "Plasma duvar kağıdı olarak ayarla",
-            .plasmaRestoreBtn = "Plasma duvar kağıdını geri al",
-            .plasmaActive = "Etkin - WallpaperAnim, Plasma duvar kağıdı olarak çalışıyor.",
-            .plasmaInactive = "Etkin değil - Plasma hâlâ kendi duvar kağıdını gösteriyor.",
+            .layerBackground = "Arka plan",
+            .layerBottom = "Masaüstünün üstü",
+            .layerHint = "Plasma'da arka plan görünmez, diğer seçenek ise simgeleri kapatır. Plasma eklentisi önerilir.",
+            .plasmaRowTitle = "Plasma duvar kağıdı",
+            .plasmaActivateBtn = "Etkinleştir",
+            .plasmaRestoreBtn = "Eski haline döndür",
+            .plasmaActive = "WallpaperAnim, masaüstü duvar kağıdınız olarak çalışıyor.",
+            .plasmaInactive = "Plasma şu anda kendi duvar kağıdını gösteriyor.",
             .plasmaInstallFailed = "Plasma eklentisi kurulamadı.",
-            .plasmaNotRunning = "plasmashell çalışmıyor; bu seçenek yalnızca KDE Plasma oturumunda kullanılabilir.",
+            .plasmaNotRunning = "Yalnızca KDE Plasma oturumunda kullanılabilir.",
 
-            .playlistTitle = "Otomatik Değiştirme",
-            .playlistDesc = "Duvar kağıtlarını belirli aralıklarla sırayla değiştirir.",
+            .playlistTitle = "Otomatik değiştir",
+            .playlistDesc = "Duvar kağıtlarınızı belirli aralıklarla değiştirin.",
             .playlistShuffle = "Karışık sırayla",
-            .playlistIntervalLabel = "Değiştirme aralığı (dakika)",
-            .playlistsHeader = "Listeler",
-            .activePlaylistLabel = "Etkin liste",
-            .newPlaylistPlaceholder = "Yeni liste adı",
+            .playlistIntervalLabel = "Değiştirme aralığı",
+            .minutesSuffix = " dk",
+            .playlistsHeader = "Listelerim",
+            .activePlaylistLabel = "Kaynak",
+            .newPlaylistPlaceholder = "Liste adı",
+            .newPlaylistBtn = "Yeni liste",
             .createBtn = "Oluştur",
             .deleteBtn = "Sil",
-            .playlistHint = "Bir liste seçiliyken otomatik değiştirme yalnızca o listedeki duvar kağıtlarını kullanır.",
+            .deletePlaylistBtn = "Listeyi sil",
+            .deletePlaylistConfirm = "\"%1\" listesi silinsin mi? İçindeki duvar kağıtları kitaplığınızda kalır.",
+            .noPlaylists = "Henüz liste yok. Duvar kağıtlarını gruplamak için bir liste oluşturun.",
+            .playlistEmpty = "Bu liste boş.",
+            .addWallpapersBtn = "Duvar kağıdı ekle",
+            .pickWallpapers = "Listeye eklemek istediklerinizi seçin.",
+            .nothingToAdd = "Kitaplığınızda eklenecek başka duvar kağıdı yok.",
+            .addBtn = "Ekle",
+            .playlistHint = "Sıradaki duvar kağıdının seçileceği yer.",
             .allLibraryItem = "Tüm kitaplık",
             .addSelectedBtn = "Listeye ekle",
             .removeSelectedBtn = "Listeden çıkar",
@@ -274,12 +316,15 @@ namespace Localization {
             .trayQuit = "Çıkış",
             .trayTooltip = "WallpaperAnim - hareketli duvar kağıdı",
 
-            .aboutTitle = "WallpaperAnim hakkında",
             .aboutBody = "Windows 10/11 ve Linux için hafif hareketli duvar kağıdı motoru.",
-            .versionLabel = "Sürüm",
             .projectPage = "Proje sayfası",
+            .configFile = "Ayar dosyası",
+            .openFolderBtn = "Klasörü aç",
 
-            .updateGroup = "Güncelleme",
+            .updateGroup = "Güncellemeler",
+            .updateRowTitle = "Yeni sürüm",
+            .updateIdle = "Yeni bir sürüm olup olmadığına bakın.",
+            .updateProgressTitle = "İlerleme",
             .updateCheckBtn = "Güncellemeleri kontrol et",
             .updateChecking = "Güncellemeler kontrol ediliyor...",
             .updateNone = "En güncel sürümü kullanıyorsunuz.",
@@ -306,6 +351,7 @@ namespace Localization {
 
             .errorTitle = "Hata",
             .okBtn = "Tamam",
+            .cancelBtn = "İptal",
             .closeBtn = "Kapat",
             .mediaLoadFailedTitle = "Duvar kağıdı yüklenemedi",
             .mediaLoadFailed = "Dosya açılamadı veya biçimi desteklenmiyor.",
@@ -318,30 +364,36 @@ namespace Localization {
 
         static const Strings en = {
             .appName = "WallpaperAnim",
-            .settingsTitle = "WallpaperAnim Settings",
             .tabLibrary = "Library",
-            .tabAddNew = "Add New",
+            .tabAddNew = "Add wallpaper",
             .tabPlaylists = "Playlists",
             .tabSettings = "Settings",
             .tabAbout = "About",
+            .librarySubtitle = "Click a wallpaper to apply it.",
+            .emptyTitle = "Your library is empty",
 
-            .yourWallpapers = "Your Wallpapers",
-            .noHistory = "No wallpapers yet. Start from the \"Add New\" tab.",
+            .noHistory = "Pick a file from your computer or download a YouTube video.",
+            .inUse = "In use",
+            .fileMissing = "File not found",
+            .typeShader = "Shader",
             .applyBtn = "Apply",
-            .remove = "Remove",
+            .remove = "Remove from library",
             .removeConfirmTitle = "Remove?",
-            .removeConfirmBody = "This wallpaper will be removed from the library. Continue?",
+            .removeConfirmBody = "Remove this wallpaper from the library?",
+            .removeConfirmMany = "Remove %1 wallpapers from the library?",
+            .removeConfirmFiles = "Your own files are kept. Videos the app downloaded are deleted from disk as well.",
+            .addSubtitle = "What you add is applied right away and saved to your library.",
 
-            .localFile = "Local File",
-            .localFileDesc = "Pick a video, GIF or GLSL shader file from your computer.",
-            .browseBtn = "Browse",
+            .localFile = "From your computer",
+            .localFileDesc = "A video, GIF or GLSL shader file.",
+            .browseBtn = "Choose file",
             .fileDialogTitle = "Choose a wallpaper",
             .fileDialogFilter = "Supported files (*.mp4 *.mkv *.webm *.mov *.avi *.gif *.glsl *.frag);;All files (*)",
-            .youtubeVideo = "YouTube Video",
-            .youtubeDesc = "Paste a link; the video is downloaded and added to your library (needs yt-dlp).",
+            .youtubeVideo = "From YouTube",
+            .youtubeDesc = "Paste a video link.",
             .urlLabel = "Link",
             .youtubePlaceholder = "https://www.youtube.com/watch?v=...",
-            .downloadPlayBtn = "Download and Apply",
+            .downloadPlayBtn = "Download and apply",
             .downloadStarting = "Starting download...",
             .downloading = "Downloading",
             .downloadComplete = "Download complete",
@@ -350,8 +402,10 @@ namespace Localization {
 
             .performance = "Playback",
             .maxFps = "Max FPS",
+            .maxFpsDesc = "A lower value uses fewer resources.",
             .fpsAuto = "Automatic (source rate)",
             .fitModeLabel = "Fit to screen",
+            .fitModeDesc = "Used when the media has a different shape than your screen.",
             .fitFill = "Fill (crop)",
             .fitFitLetterbox = "Fit (letterbox)",
             .fitStretch = "Stretch (distort)",
@@ -359,15 +413,15 @@ namespace Localization {
             .hwdecLabel = "Hardware decoding",
             .hwdecDesc = "Decode video on the GPU (NVDEC/VAAPI). Turn off if you hit problems.",
 
-            .powerSaving = "Power Saving",
-            .pauseFullscreen = "Pause while an app blocks the screensaver",
-            .pauseFullscreenDesc = "Wayland does not let one app inspect another's windows, so this keys off screensaver/sleep inhibition. Browsers and remote-desktop tools hold that too, which is why it is off by default; \"Pause while hidden\" is the accurate one.",
+            .powerSaving = "Power saving",
+            .pauseFullscreen = "Pause while the screen is kept awake",
+            .pauseFullscreenDesc = "Pauses while an app such as a video player, browser or remote desktop keeps the screen awake.",
             .pauseBattery = "Pause on battery",
             .pauseBatteryDesc = "Stops playback when a laptop is unplugged.",
             .pauseHidden = "Pause while hidden",
             .pauseHiddenDesc = "Stops decoding while the wallpaper is fully covered by windows.",
 
-            .systemGroup = "System",
+            .systemGroup = "General",
             .runAtStartup = "Run at startup",
             .runAtStartupDesc = "Starts WallpaperAnim automatically when you log in.",
             .languageLabel = "Language",
@@ -376,34 +430,45 @@ namespace Localization {
             .langEnglish = "English",
             .restartHint = "Takes effect after you restart the app.",
 
-            .displayGroup = "Display Method",
-            .backendLabel = "Backend",
+            .displayGroup = "Advanced",
+            .backendLabel = "Display method",
             .backendAuto = "Automatic",
-            .backendPlasma = "Plasma wallpaper plugin",
-            .backendLayerShell = "Wayland layer-shell surface",
-            .backendPlasmaDesc = "Recommended on KDE Plasma: draws behind desktop icons and widgets.",
-            .backendLayerDesc = "For Hyprland, Sway and other wlroots-based compositors.",
+            .backendPlasma = "Plasma plugin",
+            .backendLayerShell = "Wayland layer",
+            .backendPlasmaDesc = "Draws behind the desktop icons. For KDE Plasma.",
+            .backendLayerDesc = "For Hyprland, Sway and similar desktops.",
             .layerLabel = "Layer",
-            .layerBackground = "Background (below everything)",
-            .layerBottom = "Bottom (above the desktop)",
-            .layerHint = "On Plasma the background layer stays under the desktop and is invisible, while the bottom layer covers the icons.",
-            .plasmaActivateBtn = "Set as Plasma wallpaper",
-            .plasmaRestoreBtn = "Restore Plasma wallpaper",
-            .plasmaActive = "Active - WallpaperAnim is running as the Plasma wallpaper.",
-            .plasmaInactive = "Inactive - Plasma still shows its own wallpaper.",
+            .layerBackground = "Background",
+            .layerBottom = "Above the desktop",
+            .layerHint = "On Plasma the background is invisible and the other choice covers the icons. The Plasma plugin is recommended.",
+            .plasmaRowTitle = "Plasma wallpaper",
+            .plasmaActivateBtn = "Activate",
+            .plasmaRestoreBtn = "Restore original",
+            .plasmaActive = "WallpaperAnim is running as your desktop wallpaper.",
+            .plasmaInactive = "Plasma is showing its own wallpaper right now.",
             .plasmaInstallFailed = "Could not install the Plasma plugin.",
-            .plasmaNotRunning = "plasmashell is not running; this option needs a KDE Plasma session.",
+            .plasmaNotRunning = "Only available in a KDE Plasma session.",
 
-            .playlistTitle = "Auto-rotation",
-            .playlistDesc = "Cycles through your wallpapers on a timer.",
+            .playlistTitle = "Rotate automatically",
+            .playlistDesc = "Switch between your wallpapers on a timer.",
             .playlistShuffle = "Shuffle order",
-            .playlistIntervalLabel = "Switch every (minutes)",
-            .playlistsHeader = "Playlists",
-            .activePlaylistLabel = "Active playlist",
-            .newPlaylistPlaceholder = "New playlist name",
+            .playlistIntervalLabel = "Switch every",
+            .minutesSuffix = " min",
+            .playlistsHeader = "My playlists",
+            .activePlaylistLabel = "Source",
+            .newPlaylistPlaceholder = "Playlist name",
+            .newPlaylistBtn = "New playlist",
             .createBtn = "Create",
             .deleteBtn = "Delete",
-            .playlistHint = "With a playlist selected, auto-rotation only cycles through that playlist.",
+            .deletePlaylistBtn = "Delete playlist",
+            .deletePlaylistConfirm = "Delete the playlist \"%1\"? Its wallpapers stay in your library.",
+            .noPlaylists = "No playlists yet. Create one to group your wallpapers.",
+            .playlistEmpty = "This playlist is empty.",
+            .addWallpapersBtn = "Add wallpapers",
+            .pickWallpapers = "Choose the ones to add to the playlist.",
+            .nothingToAdd = "There are no more wallpapers in your library to add.",
+            .addBtn = "Add",
+            .playlistHint = "Where the next wallpaper is taken from.",
             .allLibraryItem = "Whole library",
             .addSelectedBtn = "Add to playlist",
             .removeSelectedBtn = "Remove from playlist",
@@ -415,12 +480,15 @@ namespace Localization {
             .trayQuit = "Quit",
             .trayTooltip = "WallpaperAnim - animated wallpaper",
 
-            .aboutTitle = "About WallpaperAnim",
             .aboutBody = "Lightweight animated wallpaper engine for Windows 10/11 and Linux.",
-            .versionLabel = "Version",
             .projectPage = "Project page",
+            .configFile = "Settings file",
+            .openFolderBtn = "Open folder",
 
             .updateGroup = "Updates",
+            .updateRowTitle = "New version",
+            .updateIdle = "See whether a newer version is out.",
+            .updateProgressTitle = "Progress",
             .updateCheckBtn = "Check for updates",
             .updateChecking = "Checking for updates...",
             .updateNone = "You are using the latest version.",
@@ -447,6 +515,7 @@ namespace Localization {
 
             .errorTitle = "Error",
             .okBtn = "OK",
+            .cancelBtn = "Cancel",
             .closeBtn = "Close",
             .mediaLoadFailedTitle = "Could not load wallpaper",
             .mediaLoadFailed = "The file could not be opened or its format is unsupported.",

@@ -31,8 +31,9 @@ public:
     // cancels the quit.
     void Quit();
 
-    // Applies a wallpaper, adds it to the library and persists the config.
-    bool ApplyWallpaper(const QString& path, QString* errorOut = nullptr);
+    // Applies a wallpaper, adds it to the library and persists the config. A path already
+    // in the library moves to the front unless `moveToFront` is false.
+    bool ApplyWallpaper(const QString& path, QString* errorOut = nullptr, bool moveToFront = true);
     void NextWallpaper();
 
     void SetUserPaused(bool paused);
@@ -79,7 +80,6 @@ private:
     void updateTrayState();
     void destroySurfaces();
     void applyPauseState();
-    bool applyWallpaper(const QString& path, bool moveToFront, QString* errorOut);
     void addToHistory(const QString& path, const QString& displayName, int type, bool moveToFront);
     QStringList rotationCandidates() const;
     void reassertPlasmaWallpaper();
