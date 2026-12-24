@@ -124,6 +124,32 @@ namespace Localization {
         const char* versionLabel;
         const char* projectPage;
 
+        // Updates
+        const char* updateGroup;
+        const char* updateCheckBtn;
+        const char* updateChecking;
+        const char* updateNone;
+        const char* updateCheckFailed;
+        const char* updateAvailable;
+        const char* updatePrompt;
+        const char* updatePromptInstall;
+        const char* updatePromptManual;
+        const char* updateReleaseNotes;
+        const char* updateInstallBtn;
+        const char* updateOpenPageBtn;
+        const char* updateSkipBtn;
+        const char* updateLaterBtn;
+        const char* updateDownloading;
+        const char* updateInstalling;
+        const char* updateFailed;
+        const char* updateCancelled;
+        const char* updateNotAuthorized;
+        const char* updateChecksumMismatch;
+        const char* updateSystemOutdated;
+        const char* updateAuto;
+        const char* updateAutoDesc;
+        const char* updateTrayBody;
+
         // Common / errors
         const char* errorTitle;
         const char* okBtn;
@@ -253,6 +279,31 @@ namespace Localization {
             .versionLabel = "Sürüm",
             .projectPage = "Proje sayfası",
 
+            .updateGroup = "Güncelleme",
+            .updateCheckBtn = "Güncellemeleri kontrol et",
+            .updateChecking = "Güncellemeler kontrol ediliyor...",
+            .updateNone = "En güncel sürümü kullanıyorsunuz.",
+            .updateCheckFailed = "Güncellemeler kontrol edilemedi: %1",
+            .updateAvailable = "Yeni sürüm mevcut: %1",
+            .updatePrompt = "WallpaperAnim %1 yayınlandı. Kurulu sürüm: %2.",
+            .updatePromptInstall = "Paket indirilip doğrulanacak, kurulum için parolanız istenecek ve uygulama yeniden başlatılacak.",
+            .updatePromptManual = "Bu kopya uygulama içinden güncellenemiyor (pacman paketi olarak kurulmamış). Yeni sürümü yayın sayfasından alabilirsiniz.",
+            .updateReleaseNotes = "Sürüm notları",
+            .updateInstallBtn = "İndir ve kur",
+            .updateOpenPageBtn = "Yayın sayfasını aç",
+            .updateSkipBtn = "Bu sürümü atla",
+            .updateLaterBtn = "Daha sonra",
+            .updateDownloading = "Güncelleme indiriliyor...",
+            .updateInstalling = "Kuruluyor... Parola istenirse onaylayın.",
+            .updateFailed = "Güncelleme kurulamadı",
+            .updateCancelled = "Kurulum iptal edildi.",
+            .updateNotAuthorized = "Yönetici yetkisi alınamadı. Oturumunuzda bir polkit kimlik doğrulama aracısı çalıştığından emin olun.",
+            .updateChecksumMismatch = "İndirilen paket doğrulanamadı (SHA-256 uyuşmuyor); kurulmadı.",
+            .updateSystemOutdated = "Sistemdeki bazı kütüphaneler bu paketin gerektirdiğinden eski, uygulama açılmayabilirdi. Önce sistemi güncelleyin (sudo pacman -Syu), sonra tekrar deneyin.\n\n%1",
+            .updateAuto = "Yeni sürümleri otomatik kontrol et",
+            .updateAutoDesc = "Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez.",
+            .updateTrayBody = "Ayrıntılar için tıklayın.",
+
             .errorTitle = "Hata",
             .okBtn = "Tamam",
             .closeBtn = "Kapat",
@@ -368,6 +419,31 @@ namespace Localization {
             .aboutBody = "Lightweight animated wallpaper engine for Windows 10/11 and Linux.",
             .versionLabel = "Version",
             .projectPage = "Project page",
+
+            .updateGroup = "Updates",
+            .updateCheckBtn = "Check for updates",
+            .updateChecking = "Checking for updates...",
+            .updateNone = "You are using the latest version.",
+            .updateCheckFailed = "Could not check for updates: %1",
+            .updateAvailable = "New version available: %1",
+            .updatePrompt = "WallpaperAnim %1 is out. Installed version: %2.",
+            .updatePromptInstall = "The package will be downloaded and verified, you will be asked for your password to install it, and the app will restart.",
+            .updatePromptManual = "This copy cannot be updated from inside the app (it was not installed as a pacman package). You can get the new version from the release page.",
+            .updateReleaseNotes = "Release notes",
+            .updateInstallBtn = "Download and install",
+            .updateOpenPageBtn = "Open release page",
+            .updateSkipBtn = "Skip this version",
+            .updateLaterBtn = "Later",
+            .updateDownloading = "Downloading update...",
+            .updateInstalling = "Installing... Confirm the password prompt if one appears.",
+            .updateFailed = "The update was not installed",
+            .updateCancelled = "Installation was cancelled.",
+            .updateNotAuthorized = "Could not get administrator rights. Make sure a polkit authentication agent is running in your session.",
+            .updateChecksumMismatch = "The downloaded package failed verification (SHA-256 mismatch); it was not installed.",
+            .updateSystemOutdated = "Some libraries on this system are older than this package needs, so the app might not have started. Update the system first (sudo pacman -Syu), then try again.\n\n%1",
+            .updateAuto = "Check for new versions automatically",
+            .updateAutoDesc = "Looks at GitHub once a day and tells you when there is a new version. Nothing is downloaded until you confirm.",
+            .updateTrayBody = "Click for details.",
 
             .errorTitle = "Error",
             .okBtn = "OK",

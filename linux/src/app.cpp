@@ -6,10 +6,12 @@
 #include "settings_window.h"
 #include "system_monitor.h"
 #include "thumbnail.h"
+#include "updater.h"
 #include "wallpaper_window.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
@@ -28,6 +30,12 @@ namespace {
 // How long the compositor may leave us without a frame before the wallpaper is
 // assumed to be fully covered. Generous, so a stutter never pauses playback.
 constexpr qint64 kHiddenThresholdMs = 4000;
+
+// Automatic update checks: at most one a day, polled hourly so that a session left
+// running for weeks (or one that started offline) still gets there.
+constexpr qint64 kUpdateCheckIntervalSecs = 24 * 60 * 60;
+constexpr int kUpdatePollMs = 60 * 60 * 1000;
+constexpr int kFirstUpdatePollMs = 15 * 1000; // stay out of the way of login
 
 QIcon appIcon()
 {
@@ -89,6 +97,7 @@ void App::Start(bool showSettingsWindow)
     auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
 
     setupTray();
+    setupUpdater();
 
     m_rotationTimer = new QTimer(this);
     m_rotationTimer->setSingleShot(false);
@@ -154,6 +163,10 @@ void App::setupTray()
     const auto& strings = Localization::Get();
 
     m_trayMenu = new QMenu();
+    m_updateAction = m_trayMenu->addAction(QString());
+    m_updateAction->setVisible(false);
+    connect(m_updateAction, &QAction::triggered, this, &App::showUpdatePrompt);
+
     m_pauseAction = m_trayMenu->addAction(QString::fromUtf8(strings.trayPause));
     connect(m_pauseAction, &QAction::triggered, this, [this]() { SetUserPaused(!m_userPaused); });
 
@@ -173,6 +186,9 @@ void App::setupTray()
     m_tray->setContextMenu(m_trayMenu);
     connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) ShowSettings();
+    });
+    connect(m_tray, &QSystemTrayIcon::messageClicked, this, [this]() {
+        if (m_updateNoticeShown) showUpdatePrompt();
     });
     m_tray->show();
 }
@@ -496,8 +512,95 @@ void App::onMediaFailed(const QString& message)
     qWarning() << "WallpaperAnim: media error:" << message;
     if (m_tray && m_tray->isVisible()) {
         const auto& strings = Localization::Get();
+        m_updateNoticeShown = false;
         m_tray->showMessage(QString::fromUtf8(strings.mediaLoadFailedTitle), message,
                             QSystemTrayIcon::Warning, 5000);
+    }
+}
+
+void App::setupUpdater()
+{
+    m_updater = new Updater(this);
+    connect(m_updater, &Updater::updateFound, this, &App::onUpdateFound);
+    connect(m_updater, &Updater::upToDate, this, [this]() {
+        m_updateAction->setVisible(false);
+        m_manualUpdateCheck = false;
+    });
+    connect(m_updater, &Updater::checkFailed, this, [this](const QString& message) {
+        qWarning() << "WallpaperAnim: update check failed:" << message;
+        m_manualUpdateCheck = false;
+    });
+    connect(m_updater, &Updater::installed, this, [this]() {
+        m_restartRequested = true;
+        QCoreApplication::quit();
+    });
+
+    // A failed check leaves the timestamp alone, so the next hourly poll retries it.
+    const auto recordCheck = []() {
+        auto& manager = Config::ConfigManager::GetInstance();
+        manager.GetConfig().lastUpdateCheck = QDateTime::currentSecsSinceEpoch();
+        manager.Save();
+    };
+    connect(m_updater, &Updater::updateFound, this, recordCheck);
+    connect(m_updater, &Updater::upToDate, this, recordCheck);
+
+    m_updateTimer = new QTimer(this);
+    connect(m_updateTimer, &QTimer::timeout, this, &App::autoCheckForUpdates);
+    m_updateTimer->start(kUpdatePollMs);
+    QTimer::singleShot(kFirstUpdatePollMs, this, &App::autoCheckForUpdates);
+}
+
+void App::autoCheckForUpdates()
+{
+    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
+    if (!cfg.autoUpdateCheck) return;
+    // A timestamp in the future (clock was wrong once) must not disable checks for good.
+    const qint64 elapsed = QDateTime::currentSecsSinceEpoch() - cfg.lastUpdateCheck;
+    if (elapsed >= 0 && elapsed < kUpdateCheckIntervalSecs) return;
+    m_updater->Check();
+}
+
+void App::CheckForUpdates()
+{
+    m_manualUpdateCheck = true;
+    m_updater->Check(); // joins an automatic check that is already in flight
+}
+
+void App::onUpdateFound()
+{
+    const bool manual = m_manualUpdateCheck;
+    m_manualUpdateCheck = false;
+
+    const QString version = m_updater->Available()->version;
+    const auto& strings = Localization::Get();
+    const QString notice = QString::fromUtf8(strings.updateAvailable).arg(version);
+
+    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
+    if (!manual && cfg.skippedUpdateVersion == version.toStdString()) return;
+
+    m_updateAction->setText(notice);
+    m_updateAction->setVisible(true);
+
+    if (manual) {
+        // Queued: the prompt spins its own event loop, and the settings window has not
+        // seen this signal yet.
+        QMetaObject::invokeMethod(this, &App::showUpdatePrompt, Qt::QueuedConnection);
+    } else if (m_tray->isVisible()) {
+        m_updateNoticeShown = true;
+        m_tray->showMessage(notice, QString::fromUtf8(strings.updateTrayBody),
+                            QSystemTrayIcon::Information, 10000);
+    }
+}
+
+void App::showUpdatePrompt()
+{
+    ShowSettings();
+    m_settings->PromptUpdate();
+    // "Skip this version" also retires the tray entry.
+    const auto& available = m_updater->Available();
+    const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
+    if (!available || cfg.skippedUpdateVersion == available->version.toStdString()) {
+        m_updateAction->setVisible(false);
     }
 }
 

@@ -112,6 +112,18 @@ namespace Localization {
         const char* deleteBtn;
         const char* playlistHint;
         const char* allLibraryItem;
+
+        // Updates
+        const char* updateCheckFailed;
+        const char* updateInstallDesc;
+        const char* updateInstallBtn;
+        const char* updateSkipBtn;
+        const char* updateLaterBtn;
+        const char* updateReleaseNotes;
+        const char* updateDetailsBtn;
+        const char* updateTrayHint;
+        const char* autoUpdateLabel;
+        const char* autoUpdateDesc;
     };
 
     inline const Strings& Get() {
@@ -203,6 +215,17 @@ namespace Localization {
             "Sil",
             "Bir liste seçip Kütüphane'de kartların '+' düğmesiyle wallpaper ekleyin.",
             "Tüm Kütüphane",
+
+            "Güncellemeler kontrol edilemedi. İnternet bağlantınızı kontrol edin.",
+            "Güncelleme indirilip doğrulanacak, ardından uygulama yeniden başlatılacak.",
+            "İndir ve Kur",
+            "Bu Sürümü Atla",
+            "Daha Sonra",
+            "Sürüm notları",
+            "Ayrıntılar",
+            "Ayrıntılar için tıklayın.",
+            "Yeni Sürümleri Otomatik Kontrol Et",
+            "Günde bir kez GitHub'a bakar ve yeni sürüm varsa haber verir. Siz onaylamadan hiçbir şey indirilmez.",
         };
 
         static const Strings en = {
@@ -293,6 +316,17 @@ namespace Localization {
             "Delete",
             "Pick a playlist, then use the '+' button on Library cards to add wallpapers.",
             "Whole Library",
+
+            "Could not check for updates. Check your internet connection.",
+            "The update will be downloaded and verified, then the app will restart.",
+            "Download and Install",
+            "Skip This Version",
+            "Later",
+            "Release notes",
+            "Details",
+            "Click for details.",
+            "Check for New Versions Automatically",
+            "Looks at GitHub once a day and tells you when there is a new version. Nothing is downloaded until you confirm.",
         };
 
         std::wstring lang = Config::ConfigManager::GetInstance().GetConfig().language;

@@ -16,7 +16,7 @@ A lightweight animated wallpaper engine for Windows 10/11 and Linux (Wayland). P
 - **Low resource use** — zero‑copy GPU video decode (NV12 kept on the GPU, YUV→RGB in a shader) and present‑on‑new‑frame pacing keep CPU near idle; frames stay VSync‑paced (no judder, even on 144 Hz+). Choose **Maximum (monitor Hz)**, 60, or 30 FPS.
 - **Multi‑monitor** — the wallpaper spans every screen, drawn full‑size per monitor.
 - **Smart auto‑pause** — stops rendering when the wallpaper can't be seen anyway: a fullscreen app/game, a maximized window covering the desktop (single‑monitor), or the device on battery.
-- **Auto‑update** — checks GitHub Releases, verifies the download (HTTPS + SHA‑256), and updates in place.
+- **In‑app updates** — looks for a new GitHub release once a day (can be turned off) and tells you; nothing is downloaded until you confirm. Downloads are verified (HTTPS + SHA‑256) and installed in place.
 - **Modern UI** — a clean WinUI 3 settings window, with Turkish and English localization.
 - **System tray** — play/pause, open settings, and quit from the tray.
 - **Linux (Wayland)** — a native port with the same features, rendered with libmpv; see [Linux](#linux) below.

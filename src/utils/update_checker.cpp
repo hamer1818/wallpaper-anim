@@ -282,81 +282,44 @@ namespace Utils {
     }
 
     // --------------------------------------------------------------------------
-    // Extract ZIP using Windows Shell (IShellDispatch)
+    // Extract ZIP with the tar.exe (bsdtar) that ships with Windows 10 1803+
     // --------------------------------------------------------------------------
 
-    static bool ExtractZipToFolder(const std::wstring& zipPath, const std::wstring& destFolder, std::string& outError) {
-        // Create destination folder if it doesn't exist
-        CreateDirectoryW(destFolder.c_str(), NULL);
+    // The Shell's CopyHere was used here before, but it is asynchronous and gives no
+    // completion signal: a slow disk could leave a half-extracted package that the
+    // updater script would then copy over the install. tar.exe is synchronous and
+    // reports failure through its exit code. WinAppSDK needs 1809, so it always exists.
+    //
+    // zipName and folderName are relative to workDir, which keeps user names with
+    // non-ASCII characters out of the command line.
+    static bool ExtractZip(const std::wstring& workDir, const std::wstring& zipName,
+                           const std::wstring& folderName, std::string& outError) {
+        CreateDirectoryW((workDir + folderName).c_str(), NULL);
 
-        CoInitialize(NULL);
+        wchar_t systemDir[MAX_PATH];
+        GetSystemDirectoryW(systemDir, MAX_PATH);
+        std::wstring tarPath = std::wstring(systemDir) + L"\\tar.exe";
+        std::wstring cmdLine = L"\"" + tarPath + L"\" -xf " + zipName + L" -C " + folderName;
 
-        IShellDispatch* pShellDispatch = nullptr;
-        HRESULT hr = CoCreateInstance(CLSID_Shell, NULL, CLSCTX_INPROC_SERVER,
-                                      IID_IShellDispatch, (void**)&pShellDispatch);
-        if (FAILED(hr) || !pShellDispatch) {
-            CoUninitialize();
-            outError = "Shell nesnesi olusturulamadi.";
+        STARTUPINFOW si = {};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(tarPath.c_str(), &cmdLine[0], NULL, NULL, FALSE,
+                            CREATE_NO_WINDOW, NULL, workDir.c_str(), &si, &pi)) {
+            outError = "tar.exe baslatilamadi.";
             return false;
         }
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD exitCode = 1;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
 
-        VARIANT vZip, vDest;
-        VariantInit(&vZip);
-        VariantInit(&vDest);
-        vZip.vt = VT_BSTR;
-        vZip.bstrVal = SysAllocString(zipPath.c_str());
-        vDest.vt = VT_BSTR;
-        vDest.bstrVal = SysAllocString(destFolder.c_str());
-
-        Folder* pZipFolder = nullptr;
-        Folder* pDestFolder = nullptr;
-        bool success = false;
-
-        hr = pShellDispatch->NameSpace(vZip, &pZipFolder);
-        if (SUCCEEDED(hr) && pZipFolder) {
-            hr = pShellDispatch->NameSpace(vDest, &pDestFolder);
-            if (SUCCEEDED(hr) && pDestFolder) {
-                FolderItems* pItems = nullptr;
-                pZipFolder->Items(&pItems);
-                if (pItems) {
-                    VARIANT vItems;
-                    VariantInit(&vItems);
-                    vItems.vt = VT_DISPATCH;
-                    vItems.pdispVal = pItems;
-
-                    // Options: 4=no dialog, 16=yes to all, 256=no error UI, 512=no confirm filename, 1024=no confirm dir
-                    VARIANT vOptions;
-                    VariantInit(&vOptions);
-                    vOptions.vt = VT_I4;
-                    vOptions.lVal = 4 | 16 | 256 | 512 | 1024;
-
-                    hr = pDestFolder->CopyHere(vItems, vOptions);
-                    success = SUCCEEDED(hr);
-                    if (!success) {
-                        outError = "ZIP dosyasi acilamadi.";
-                    }
-                    pItems->Release();
-                }
-                pDestFolder->Release();
-            } else {
-                outError = "Hedef klasor acilamadi.";
-            }
-            pZipFolder->Release();
-        } else {
+        if (exitCode != 0) {
             outError = "ZIP dosyasi acilamadi.";
+            return false;
         }
-
-        SysFreeString(vZip.bstrVal);
-        SysFreeString(vDest.bstrVal);
-        pShellDispatch->Release();
-        CoUninitialize();
-
-        // CopyHere is async internally - wait a bit for files to be extracted
-        if (success) {
-            Sleep(2000);
-        }
-
-        return success;
+        return true;
     }
 
     // --------------------------------------------------------------------------
@@ -436,11 +399,12 @@ namespace Utils {
             return false;
         }
 
-        // Convert wide strings to narrow for batch file
+        // The script switches to code page 65001, so its paths have to be UTF-8 (a user
+        // folder like C:/Users/Gökçe breaks otherwise).
         auto wtoNarrow = [](const std::wstring& ws) -> std::string {
-            int len = WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, NULL, 0, NULL, NULL);
+            int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, NULL, 0, NULL, NULL);
             std::string s(len - 1, '\0');
-            WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, &s[0], len, NULL, NULL);
+            WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, &s[0], len, NULL, NULL);
             return s;
         };
 
@@ -504,7 +468,7 @@ namespace Utils {
 
     void UpdateChecker::CheckForUpdateAsync(std::function<void(const UpdateInfo&)> callback) {
         std::thread([callback]() {
-            UpdateInfo info = {false, "", "", "", ""};
+            UpdateInfo info;
             
             std::string response = PerformHttpRequest(L"https://api.github.com/repos/hamer1818/wallpaper-anim/releases/latest");
             if (response.empty()) {
@@ -551,7 +515,9 @@ namespace Utils {
                        (remoteMajor == APP_VERSION_MAJOR && remoteMinor > APP_VERSION_MINOR) ||
                        (remoteMajor == APP_VERSION_MAJOR && remoteMinor == APP_VERSION_MINOR && remotePatch > APP_VERSION_PATCH)) {
                         
-                        info.hasUpdate = true;
+                        // A release without a ZIP has no Windows build (yet), e.g. when the
+                        // Linux package was published first.
+                        info.hasUpdate = !zipDownloadUrl.empty();
                         info.version = tag_name;
                         info.releaseUrl = html_url;
                         info.downloadUrl = zipDownloadUrl;
@@ -616,7 +582,7 @@ namespace Utils {
             }
 
             // 3. Extract the ZIP
-            if (!ExtractZipToFolder(zipPath, extractDir, error)) {
+            if (!ExtractZip(tempPath, L"WallpaperAnim_update.zip", L"WallpaperAnim_update", error)) {
                 completionCallback(false, error.empty() ? "ZIP acilamadi." : error);
                 return;
             }

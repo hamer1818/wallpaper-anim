@@ -61,7 +61,11 @@ namespace Config {
         std::string activePlaylist;
         bool isFirstRun = true;
         bool hideMinimizeWarning = false;
-        int64_t lastUpdateCheck = 0;
+        int64_t lastUpdateCheck = 0; // Unix time of the last successful check
+        // Look for a newer release once a day. Only looks: downloading and installing
+        // always take an explicit confirmation.
+        bool autoUpdateCheck = true;
+        std::string skippedUpdateVersion; // "skip this version"; silences the daily check
         std::string language; // "tr", "en", empty = auto-detect
         std::vector<WallpaperHistoryItem> history;
 

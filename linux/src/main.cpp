@@ -9,6 +9,7 @@
 #include <QDebug>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QProcess>
 #include <QSurfaceFormat>
 #include <QSystemTrayIcon>
 
@@ -120,5 +121,13 @@ int main(int argc, char* argv[])
 
     engine.Start(!parser.isSet(backgroundOption));
 
-    return qtApp.exec();
+    const int exitCode = qtApp.exec();
+    if (engine.RestartRequested()) {
+        // Free the single-instance socket first, or the new process would hand itself
+        // over to this one and exit. The path is fixed because only the pacman-installed
+        // binary can update itself.
+        instanceServer.close();
+        QProcess::startDetached(QStringLiteral("/usr/bin/wallpaperanim"), {});
+    }
+    return exitCode;
 }

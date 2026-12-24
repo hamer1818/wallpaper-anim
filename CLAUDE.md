@@ -81,7 +81,7 @@ When the UI changes the active wallpaper, it saves config then `PostMessage(App:
 - `desktop/desktop_integration.*` — WorkerW/Progman hooking to render behind icons, and restore on exit.
 - `system/system_monitor.*` — `IsOnBattery`, `IsFullscreenAppActive` for auto-pause.
 - `utils/youtube_downloader.*` — wraps bundled `yt-dlp.exe`. `DownloadAsync` deliberately selects an **H.264 (avc1) stream capped at the screen height** (≤1080p), not the highest resolution: Media Foundation can't decode YouTube's high-res VP9/AV1 on stock Windows 10, so downloading 4K would produce a wallpaper that silently fails to play there. yt-dlp.exe must ship next to the exe (copied by vcxproj, gitignored in repo).
-- `utils/update_checker.*` — GitHub-release auto-update. Downloads the ZIP asset over HTTPS only, verifies it against the asset's `digest` (SHA-256 via BCrypt, `UpdateInfo::sha256`) when present, refuses to apply a package that lacks `WallpaperAnimWinUI.exe`, then extracts and launches a batch script that swaps files and restarts.
+- `utils/update_checker.*` — GitHub-release updates. Checking and installing are separate on purpose: `MainWindow::StartUpdateCheck` only reports (daily via `AutoCheckForUpdate`, gated on `config.autoUpdateCheck`/`lastUpdateCheck`/`skippedUpdateVersion`, or from the button), and `InstallUpdate` runs solely from the confirmation dialog. A release without a ZIP asset counts as "no update". Downloads the ZIP asset over HTTPS only, verifies it against the asset's `digest` (SHA-256 via BCrypt, `UpdateInfo::sha256`) when present, refuses to apply a package that lacks `WallpaperAnimWinUI.exe`, then extracts with the system `tar.exe` (synchronous, unlike the Shell's `CopyHere`) and launches a UTF-8 batch script that swaps files and restarts.
 - `utils/thumbnail_generator.*`, `texture_loader.*`, `preview_player.*` — library thumbnails and previews.
 - `tray.*` — `Shell_NotifyIcon` tray icon and menu.
 
@@ -161,6 +161,7 @@ linux/src/
 ├── system_monitor.*         # battery via sysfs, "fullscreen" via power-inhibit D-Bus
 ├── thumbnail.*              # ffmpeg CLI
 ├── youtube.*                # yt-dlp CLI (no H.264 pin: mpv decodes VP9/AV1 fine)
+├── updater.*                # GitHub release check + pkexec pacman -U, only on request
 ├── autostart.*              # ~/.config/autostart/wallpaperanim.desktop
 └── settings_window.*        # Qt Widgets tabs: library/add/playlists/settings/about
 ```
@@ -194,6 +195,14 @@ reclaims a desktop the user actually handed over — applying a wallpaper or the
 button sets it, Restore clears it. Configs predating the flag adopt it from
 `PlasmaIntegration::IsConfiguredAnywhere()`, which asks the persisted layout whether *any*
 containment (on screen or orphaned) is already pointed at the plugin.
+
+`Updater` (Linux) reads the release *list*, not `/releases/latest`, because the Linux
+package often ships as a pre-release; it compares the `pkgver-pkgrel` in the asset name
+with `pacman -Q`. It can only install when the running binary is the pacman-owned
+`/usr/bin/wallpaperanim` and the asset has a digest; anything else gets the release page.
+It repeats `install.sh`'s `BUILD_BASELINE` check - keep the two in step. The app stays up
+while pacman runs (a cancelled password prompt costs nothing) and `main()` relaunches it
+after `App::RestartRequested()`.
 
 Notes for future changes:
 - `Localization::Strings` here uses **designated initializers**, unlike the positional
