@@ -37,6 +37,8 @@ Release packaging (run **after** a Release build so `x64\Release` is current):
 .\release.ps1
 ```
 
+Both packaging scripts first run `scripts/check-payload.ps1`, which fails when the payload lacks `yt-dlp.exe`/`assets\sample.mp4` or the exe imports the VC++ runtime. Release builds use the hybrid CRT (static VC++ runtime, system UCRT) because the package does not ship the redistributable.
+
 There are no automated tests. Verification is manual (run the app, confirm wallpaper renders behind icons, test auto-pause, YouTube download, updater).
 
 ## Versioning
