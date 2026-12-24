@@ -60,9 +60,30 @@
       <AdditionalDependencies>user32.lib;d3d11.lib;dxgi.lib;shell32.lib;ole32.lib;oleaut32.lib;comdlg32.lib;winhttp.lib;shlwapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <!-- Hybrid CRT: link the VC++ runtime statically and take only the UCRT (part of Windows 10+)
+       from the system. The app ships without the VC++ redistributable, so depending on
+       VCRUNTIME140.dll / MSVCP140.dll would keep it from starting on a clean machine. -->
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <IgnoreSpecificDefaultLibraries>%(IgnoreSpecificDefaultLibraries);libucrt.lib</IgnoreSpecificDefaultLibraries>
+      <AdditionalOptions>%(AdditionalOptions) /defaultlib:ucrt.lib</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
 
   <ItemGroup>
     <None Include="packages.config" />
+    <!-- The first-run wallpaper (App::OnLaunched), also the fallback for a missing file. -->
+    <None Include="assets\sample.mp4">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <DeploymentContent>true</DeploymentContent>
+    </None>
+    <None Include="assets\sample.hlsl">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <DeploymentContent>true</DeploymentContent>
+    </None>
     <None Include="yt-dlp.exe">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <DeploymentContent>true</DeploymentContent>

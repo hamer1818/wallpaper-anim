@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -7,7 +8,7 @@ namespace Config {
     // add migration handling in ConfigManager::Load.
     constexpr int kCurrentConfigVersion = 1;
     // Cap the wallpaper history so the config file and thumbnail cache cannot grow forever.
-    constexpr size_t kMaxHistoryItems = 50;
+    constexpr size_t kMaxHistoryItems = 200;
 
     struct WallpaperHistoryItem {
         std::wstring path;

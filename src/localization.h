@@ -13,6 +13,13 @@ namespace Localization {
         return (PRIMARYLANGID(langId) == LANG_TURKISH);
     }
 
+    // The language in effect: the user's choice, or the system's when none was made.
+    inline const wchar_t* CurrentLanguage() {
+        const std::wstring& lang = Config::ConfigManager::GetInstance().GetConfig().language;
+        if (lang.empty()) return IsSystemTurkish() ? L"tr" : L"en";
+        return lang == L"tr" ? L"tr" : L"en";
+    }
+
     struct Strings {
         // Window / Header
         const char* settingsTitle;
@@ -113,8 +120,22 @@ namespace Localization {
         const char* playlistHint;
         const char* allLibraryItem;
 
-        // Updates
+        // Tray menu
+        const char* trayPlay;
+        const char* trayPause;
+
         const char* updateCheckFailed;
+
+        // Playlist download
+        const char* pickVideos;
+        const char* selectAll;
+        const char* selectedCount;      // prefix; "<n> / <max>" is appended
+        const char* cancelBtn;
+        const char* stopBtn;
+        const char* stoppingDownloads;
+        const char* videosDownloaded;   // suffix; "<ok> / <total>" is prepended
+
+        // Updates
         const char* updateInstallDesc;
         const char* updateInstallBtn;
         const char* updateSkipBtn;
@@ -216,7 +237,19 @@ namespace Localization {
             "Bir liste seçip Kütüphane'de kartların '+' düğmesiyle wallpaper ekleyin.",
             "Tüm Kütüphane",
 
-            "Güncellemeler kontrol edilemedi. İnternet bağlantınızı kontrol edin.",
+            "Oynat",
+            "Duraklat",
+
+            "Güncellemeler kontrol edilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.",
+
+            "İndirmek istediğiniz videoları seçin:",
+            "Tümünü seç",
+            "Seçilen: ",
+            "İptal",
+            "Durdur",
+            "Bu video bitince durdurulacak...",
+            " video indirildi.",
+
             "Güncelleme indirilip doğrulanacak, ardından uygulama yeniden başlatılacak.",
             "İndir ve Kur",
             "Bu Sürümü Atla",
@@ -317,7 +350,19 @@ namespace Localization {
             "Pick a playlist, then use the '+' button on Library cards to add wallpapers.",
             "Whole Library",
 
-            "Could not check for updates. Check your internet connection.",
+            "Play",
+            "Pause",
+
+            "Could not check for updates. Check your internet connection and try again.",
+
+            "Choose the videos to download:",
+            "Select all",
+            "Selected: ",
+            "Cancel",
+            "Stop",
+            "Stopping after this video...",
+            " videos downloaded.",
+
             "The update will be downloaded and verified, then the app will restart.",
             "Download and Install",
             "Skip This Version",
@@ -329,14 +374,7 @@ namespace Localization {
             "Looks at GitHub once a day and tells you when there is a new version. Nothing is downloaded until you confirm.",
         };
 
-        std::wstring lang = Config::ConfigManager::GetInstance().GetConfig().language;
-        if (lang.empty()) {
-            return IsSystemTurkish() ? tr : en;
-        } else if (lang == L"tr") {
-            return tr;
-        } else {
-            return en;
-        }
+        return wcscmp(CurrentLanguage(), L"tr") == 0 ? tr : en;
     }
 
 } // namespace Localization

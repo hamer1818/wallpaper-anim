@@ -7,6 +7,8 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
+// Our paths are passed as UTF-8; without this stb hands them to fopen() as ANSI.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 #include "stb_image.h"
@@ -32,42 +34,57 @@ namespace Utils {
         return dir;
     }
 
+    static std::string ToUtf8(const std::wstring& ws) {
+        int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), NULL, 0, NULL, NULL);
+        std::string s(len > 0 ? len : 0, '\0');
+        if (len > 0) WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), (int)ws.size(), &s[0], len, NULL, NULL);
+        return s;
+    }
+
+    // Keeps Media Foundation up for a scope. Declare it before any MF object so that it is
+    // destroyed after them: releasing a source reader after MFShutdown can crash or hang.
+    struct MFSession {
+        HRESULT hr = MFStartup(MF_VERSION);
+        ~MFSession() { if (SUCCEEDED(hr)) MFShutdown(); }
+    };
+
     // Extract a frame from video at given time (in 100-nanosecond units) using Media Foundation
     static bool ExtractFrameFromVideo(const std::wstring& videoPath, LONGLONG seekTime,
                                        std::vector<BYTE>& outPixels, UINT32& outWidth, UINT32& outHeight) {
         
-        HRESULT hr = MFStartup(MF_VERSION);
+        MFSession session;
+        HRESULT hr = session.hr;
         if (FAILED(hr)) return false;
 
         ComPtr<IMFAttributes> attributes;
         hr = MFCreateAttributes(&attributes, 2);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
         
         attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
         attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
 
         ComPtr<IMFSourceReader> reader;
         hr = MFCreateSourceReaderFromURL(videoPath.c_str(), attributes.Get(), &reader);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         // Request RGB32 output
         ComPtr<IMFMediaType> mediaType;
         hr = MFCreateMediaType(&mediaType);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         mediaType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
         mediaType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
 
         hr = reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, mediaType.Get());
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         // Get actual dimensions
         ComPtr<IMFMediaType> outputType;
         hr = reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &outputType);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         hr = MFGetAttributeSize(outputType.Get(), MF_MT_FRAME_SIZE, &outWidth, &outHeight);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         // Seek to requested time
         PROPVARIANT var;
@@ -85,18 +102,17 @@ namespace Utils {
         hr = reader->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM,
                                  0, &streamIndex, &flags, &timestamp, &sample);
         if (FAILED(hr) || !sample || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
-            MFShutdown();
             return false;
         }
 
         ComPtr<IMFMediaBuffer> buffer;
         hr = sample->ConvertToContiguousBuffer(&buffer);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         BYTE* srcData = nullptr;
         DWORD srcLength = 0;
         hr = buffer->Lock(&srcData, nullptr, &srcLength);
-        if (FAILED(hr)) { MFShutdown(); return false; }
+        if (FAILED(hr)) return false;
 
         // MF RGB32 = BGRA. Convert to RGBA for stb_image_write.
         // Also, MF gives bottom-up rows, so we need to flip vertically.
@@ -116,7 +132,6 @@ namespace Utils {
         }
 
         buffer->Unlock();
-        MFShutdown();
         return true;
     }
 
@@ -141,11 +156,7 @@ namespace Utils {
 
     static bool SavePixelsAsJpg(const std::vector<BYTE>& pixels, UINT32 width, UINT32 height,
                                  const std::wstring& outPath) {
-        // Convert wide path to narrow for stbi
-        char path[512];
-        WideCharToMultiByte(CP_UTF8, 0, outPath.c_str(), -1, path, (int)sizeof(path), NULL, NULL);
-        
-        return stbi_write_jpg(path, width, height, 4, pixels.data(), 90) != 0;
+        return stbi_write_jpg(ToUtf8(outPath).c_str(), width, height, 4, pixels.data(), 90) != 0;
     }
 
     static std::wstring GenerateThumbFromVideo(const std::wstring& mediaPath, const std::wstring& thumbPath) {
@@ -178,17 +189,11 @@ namespace Utils {
 
     static std::wstring GenerateThumbFromGif(const std::wstring& mediaPath, const std::wstring& thumbPath) {
         // Use stb_image to extract the first frame
-        char path[512];
-        WideCharToMultiByte(CP_UTF8, 0, mediaPath.c_str(), -1, path, (int)sizeof(path), NULL, NULL);
-        
         int w, h, channels;
-        unsigned char* data = stbi_load(path, &w, &h, &channels, 4);
+        unsigned char* data = stbi_load(ToUtf8(mediaPath).c_str(), &w, &h, &channels, 4);
         if (!data) return L"";
         
-        char outPath[512];
-        WideCharToMultiByte(CP_UTF8, 0, thumbPath.c_str(), -1, outPath, (int)sizeof(outPath), NULL, NULL);
-        
-        bool ok = stbi_write_jpg(outPath, w, h, 4, data, 90) != 0;
+        bool ok = stbi_write_jpg(ToUtf8(thumbPath).c_str(), w, h, 4, data, 90) != 0;
         stbi_image_free(data);
         
         return ok ? thumbPath : L"";
@@ -197,10 +202,15 @@ namespace Utils {
     std::wstring ThumbnailGenerator::GenerateThumbnail(const std::wstring& mediaPath) {
         if (mediaPath.empty()) return L"";
 
-        // If it's a shader, return a placeholder
-        if (mediaPath.find(L".hlsl") != std::wstring::npos) {
-            return L"assets\\shader_thumb.png";
+        std::wstring ext;
+        size_t dotPos = mediaPath.find_last_of(L".");
+        if (dotPos != std::wstring::npos) {
+            ext = mediaPath.substr(dotPos + 1);
+            for (auto& c : ext) c = towlower(c);
         }
+
+        // Shaders have no still image; the library shows them without a thumbnail.
+        if (ext == L"hlsl") return L"";
 
         std::wstring thumbDir = GetThumbnailsDirectory();
         if (thumbDir.empty()) return L"";
@@ -214,14 +224,6 @@ namespace Utils {
         DWORD attrib = GetFileAttributesW(thumbPath.c_str());
         if (attrib != INVALID_FILE_ATTRIBUTES && !(attrib & FILE_ATTRIBUTE_DIRECTORY)) {
             return thumbPath;
-        }
-
-        // Determine file type by extension
-        std::wstring ext;
-        size_t dotPos = mediaPath.find_last_of(L".");
-        if (dotPos != std::wstring::npos) {
-            ext = mediaPath.substr(dotPos + 1);
-            for (auto& c : ext) c = towlower(c);
         }
 
         if (ext == L"gif") {

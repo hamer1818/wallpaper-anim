@@ -1,7 +1,9 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
+#include <algorithm>
 #include <fstream>
+#include <random>
 #include <string>
 
 void LogApp(const std::string& msg) {
@@ -98,7 +100,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
                                     std::to_string(vcx) + "," + std::to_string(vcy) + ")");
         if (m_wallpaperHwnd == nullptr) {
             DesktopIntegration::DiagLog("FAIL: CreateWindowEx returned null, err=" + std::to_string(GetLastError()));
-            return;
+            ExitProcess(1); // no window will ever open, so returning would leave a zombie
         }
 
         // Initialize DirectX 11 on the wallpaper window
@@ -106,7 +108,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         if (!m_renderer.Initialize(m_wallpaperHwnd)) {
             DesktopIntegration::DiagLog("FAIL: DX11 renderer init failed");
             MessageBox(nullptr, L"DirectX 11 baslatilamadi.", L"Hata", MB_OK | MB_ICONERROR);
-            return;
+            ExitProcess(1);
         }
         DesktopIntegration::DiagLog("Renderer initialized OK");
 
@@ -115,7 +117,7 @@ namespace winrt::WallpaperAnimWinUI::implementation
         if (!DesktopIntegration::SetupWallpaperWindow(m_wallpaperHwnd)) {
             DesktopIntegration::DiagLog("FAIL: SetupWallpaperWindow returned false");
             MessageBox(nullptr, L"Masaustu entegrasyonu basarisiz oldu.", L"Hata", MB_OK | MB_ICONERROR);
-            return;
+            ExitProcess(1);
         }
 
         // Initialize Tray Icon
@@ -123,14 +125,20 @@ namespace winrt::WallpaperAnimWinUI::implementation
         m_trayIcon.Initialize(m_wallpaperHwnd);
 
         // Load initial media
-        std::wstring videoPath = config.lastVideoPath;
-        if (videoPath.empty() || videoPath == L"assets\\sample.mp4") {
-            wchar_t path[MAX_PATH];
-            GetModuleFileNameW(nullptr, path, MAX_PATH);
-            std::wstring exePath = path;
-            videoPath = exePath.substr(0, exePath.find_last_of(L"\\/")) + L"\\assets\\sample.mp4";
+        wchar_t exePathBuf[MAX_PATH];
+        GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH);
+        const std::wstring exePath = exePathBuf;
+        const std::wstring samplePath = exePath.substr(0, exePath.find_last_of(L"\\/")) + L"\\assets\\sample.mp4";
+
+        const std::wstring videoPath = config.lastVideoPath;
+        const bool useSample = videoPath.empty() || videoPath == L"assets\\sample.mp4";
+        bool initialOk = LoadMedia(useSample ? samplePath : videoPath);
+        if (!initialOk && !useSample) {
+            // The file was moved/deleted or its drive is not there. Show the sample rather
+            // than nothing, but keep the user's choice in the config for next time.
+            DesktopIntegration::DiagLog("Initial media failed, falling back to the sample");
+            initialOk = LoadMedia(samplePath);
         }
-        bool initialOk = LoadMedia(videoPath);
         DesktopIntegration::DiagLog("Initial LoadMedia ok=" + std::to_string(initialOk));
 
         // Start background rendering thread
@@ -191,6 +199,27 @@ namespace winrt::WallpaperAnimWinUI::implementation
             newPlayer->Cleanup();
         }
         return ok;
+    }
+
+    void App::SetPaused(bool paused)
+    {
+        m_isPaused = paused;
+        m_trayIcon.SetPaused(paused);
+        if (auto* player = m_renderer.GetMediaPlayer()) {
+            if (paused) player->Pause(); else player->Play();
+        }
+    }
+
+    void App::Exit()
+    {
+        m_running = false;
+        // Let the render thread leave D3D/Media Foundation before the process is torn down.
+        // Bounded, because it may be waiting for a message from this very thread.
+        if (m_renderThread.joinable()) {
+            WaitForSingleObject(m_renderThread.native_handle(), 2000);
+        }
+        m_trayIcon.Cleanup(); // otherwise a dead icon stays until the mouse passes over it
+        ExitProcess(0);
     }
 
     // The set of wallpaper paths auto-rotation cycles through: the selected playlist's
@@ -273,10 +302,11 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 refreshRate = GetPrimaryRefreshRate();
                 syncInterval = ComputeSyncInterval(config.maxFPS, refreshRate);
 
-                // Playlist auto-rotation: when enabled and there's more than one item,
-                // advance to the next library entry every playlistIntervalMin minutes.
-                // The switch itself is done on the window thread via a posted message.
-                if (config.playlistEnabled && GetRotationPaths(config).size() >= 2) {
+                // Playlist auto-rotation: when enabled, advance to the next library entry
+                // every playlistIntervalMin minutes. The switch itself is done on the window
+                // thread via a posted message; whether there is anything to switch to is
+                // decided there too, as only that thread may walk the config's lists.
+                if (config.playlistEnabled && !m_isPaused) {
                     int intervalMin = config.playlistIntervalMin > 0 ? config.playlistIntervalMin : 30;
                     double sinceSwitch = (double)(frameStart.QuadPart - lastSwitchTime.QuadPart) / freq.QuadPart;
                     if (sinceSwitch >= intervalMin * 60.0) {
@@ -304,6 +334,10 @@ namespace winrt::WallpaperAnimWinUI::implementation
                     Sleep(1);
                 }
             } else {
+                // Paused, but a display change still needs the current frame redrawn.
+                if (m_renderer.HasPendingResize() && m_renderer.RenderFrame()) {
+                    m_renderer.Present(1);
+                }
                 Sleep(100); // manual/auto pause: idle cheaply
             }
         }
@@ -351,6 +385,8 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 };
                 MessageBoxW(nullptr, toWide(strings.mediaLoadFailed).c_str(),
                             toWide(strings.mediaLoadFailedTitle).c_str(), MB_OK | MB_ICONWARNING);
+            } else {
+                SetPaused(false); // picking a wallpaper while paused should show it
             }
             return 0;
         }
@@ -360,24 +396,24 @@ namespace winrt::WallpaperAnimWinUI::implementation
             std::vector<std::wstring> paths = GetRotationPaths(config);
             if (paths.size() < 2) return 0;
 
-            // Find where the current wallpaper sits in the active list, then pick the next
-            // one (random when shuffle is on, otherwise the following entry, wrapping).
-            size_t current = 0;
-            for (size_t i = 0; i < paths.size(); ++i) {
-                if (paths[i] == config.lastVideoPath) { current = i; break; }
-            }
-            size_t next;
+            // Every entry in the order it should be tried: from the one after the current
+            // wallpaper, wrapping around, or at random when shuffle is on.
+            auto current = std::find(paths.begin(), paths.end(), config.lastVideoPath);
+            if (current != paths.end()) std::rotate(paths.begin(), current + 1, paths.end());
             if (config.playlistShuffle) {
-                do { next = (size_t)rand() % paths.size(); }
-                while (next == current && paths.size() > 1);
-            } else {
-                next = (current + 1) % paths.size();
+                static std::mt19937 rng{ std::random_device{}() };
+                std::shuffle(paths.begin(), paths.end(), rng);
             }
 
-            const std::wstring nextPath = paths[next];
-            if (LoadMedia(nextPath)) {
-                config.lastVideoPath = nextPath;
-                Config::ConfigManager::GetInstance().Save();
+            // Skip entries that no longer load (deleted file, unsupported codec) instead of
+            // getting stuck in front of them.
+            for (const auto& nextPath : paths) {
+                if (nextPath == config.lastVideoPath) continue;
+                if (LoadMedia(nextPath)) {
+                    config.lastVideoPath = nextPath;
+                    Config::ConfigManager::GetInstance().Save();
+                    break;
+                }
             }
             return 0;
         }
@@ -391,10 +427,9 @@ namespace winrt::WallpaperAnimWinUI::implementation
         case WM_DISPLAYCHANGE: {
             // Resolution / monitor layout changed: resize the window and swap chain to
             // the new virtual-desktop size so the wallpaper keeps filling every monitor.
-            int vcx = GetSystemMetrics(SM_CXVIRTUALSCREEN);
-            int vcy = GetSystemMetrics(SM_CYVIRTUALSCREEN);
-            SetWindowPos(hwnd, nullptr, 0, 0, vcx, vcy, SWP_NOZORDER | SWP_NOACTIVATE);
-            m_renderer.Resize((UINT)vcx, (UINT)vcy);
+            DesktopIntegration::FitToVirtualDesktop(hwnd);
+            m_renderer.RequestResize((UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                                     (UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN));
             return 0;
         }
 
@@ -411,16 +446,13 @@ namespace winrt::WallpaperAnimWinUI::implementation
                 }
                 break;
             case SystemTray::ID_TRAY_EXIT:
-                m_running = false;
-                ExitProcess(0);
+                Exit();
                 break;
             case SystemTray::ID_TRAY_PAUSE:
-                m_isPaused = true;
-                if (m_renderer.GetMediaPlayer()) m_renderer.GetMediaPlayer()->Pause();
+                SetPaused(true);
                 break;
             case SystemTray::ID_TRAY_PLAY:
-                m_isPaused = false;
-                if (m_renderer.GetMediaPlayer()) m_renderer.GetMediaPlayer()->Play();
+                SetPaused(false);
                 break;
             }
             return 0;

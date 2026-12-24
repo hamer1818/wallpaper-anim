@@ -13,6 +13,8 @@
 #include <QSurfaceFormat>
 #include <QSystemTrayIcon>
 
+#include <clocale>
+
 #include <unistd.h>
 
 namespace {
@@ -51,6 +53,10 @@ int main(int argc, char* argv[])
     QSurfaceFormat::setDefaultFormat(format);
 
     QApplication qtApp(argc, argv);
+    // QApplication adopts the user's locale, and mpv_create() refuses to run (returns
+    // NULL) unless LC_NUMERIC is "C" - so on any comma-decimal locale, Turkish included,
+    // the layer-shell backend would never show a frame.
+    std::setlocale(LC_NUMERIC, "C");
     QCoreApplication::setApplicationName(QStringLiteral("WallpaperAnim"));
     QCoreApplication::setOrganizationName(QStringLiteral("WallpaperAnim"));
     QCoreApplication::setApplicationVersion(QStringLiteral(APP_VERSION_STRING));
@@ -110,7 +116,7 @@ int main(int argc, char* argv[])
             } else if (command == "next") {
                 engine.NextWallpaper();
             } else if (command == "quit") {
-                QCoreApplication::quit();
+                engine.Quit();
             } else {
                 engine.ShowSettings();
             }

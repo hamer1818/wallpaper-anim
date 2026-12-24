@@ -21,6 +21,8 @@ namespace SystemTray {
 
         void HandleTrayMessage(LPARAM lParam);
         void ShowContextMenu();
+        // Tells the menu whether to offer "Play" or "Pause".
+        void SetPaused(bool paused) { m_isPaused = paused; }
         // Balloon/toast next to the tray icon; clicking it opens the settings window.
         void ShowNotification(const char* titleUtf8, const char* textUtf8);
 

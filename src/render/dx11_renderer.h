@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -31,8 +32,11 @@ namespace Render {
         HRESULT Present(UINT syncInterval = 1);
         // Non-rendering present used to poll whether the window is still occluded.
         HRESULT TestOcclusion();
-        // Resizes the swap chain buffers (e.g. after a resolution / display change).
-        bool Resize(UINT width, UINT height);
+        // Asks for new swap chain buffers (e.g. after a resolution / display change). Safe to
+        // call from any thread: the render thread applies it at its next RenderFrame, so the
+        // swap chain and render target are only ever touched by one thread.
+        void RequestResize(UINT width, UINT height);
+        bool HasPendingResize() const { return m_pendingSize.load() != 0; }
 
         ID3D11Device* GetDevice() const { return m_device.Get(); }
         ID3D11DeviceContext* GetContext() const { return m_context.Get(); }
@@ -51,12 +55,19 @@ namespace Render {
 
         bool CreateDeviceAndSwapChain();
         bool CreateRenderTarget();
+        bool Resize(UINT width, UINT height);
         // Recomputes one D3D viewport per monitor (relative to the virtual-desktop origin)
         // so the same wallpaper is drawn full-size on every screen instead of stretched.
         void UpdateMonitorLayout();
 
         std::unique_ptr<IMediaPlayer> m_mediaPlayer;
         std::mutex m_mediaMutex; // guards m_mediaPlayer against concurrent swap/render
+
+        std::atomic<UINT64> m_pendingSize{ 0 }; // width << 32 | height; 0 = nothing pending
+        // Forces the current frame to be drawn again even though the media has no new one.
+        bool m_redraw = false;
+        bool m_hasFrame = false;  // the active player has produced a frame (guarded by m_mediaMutex)
+        int m_drawnFitMode = -1;  // fit mode the last frame was drawn with
 
         std::vector<D3D11_VIEWPORT> m_viewports; // one per monitor
         int m_virtualLeft = 0;

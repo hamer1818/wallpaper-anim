@@ -178,7 +178,9 @@ void WallpaperWindow::initializeGL()
     if (!m_pendingPath.isEmpty()) {
         const QString path = m_pendingPath;
         m_pendingPath.clear();
-        setMedia(path);
+        // Whoever asked for this got "ok" long ago; a failure now has no other way out.
+        QString error;
+        if (!setMedia(path, &error)) Q_EMIT mediaFailed(error);
     }
 }
 
@@ -202,8 +204,11 @@ bool WallpaperWindow::setMedia(const QString& filePath, QString* errorOut)
 
     const std::string utf8Path = filePath.toStdString();
     if (Config::IsShaderPath(utf8Path)) {
+        // Stop the video only once the shader compiled, so a broken one leaves the
+        // current wallpaper playing.
+        if (!loadShader(filePath, errorOut)) return false;
         if (m_mpv) mpv_command_string(m_mpv, "stop");
-        return loadShader(filePath, errorOut);
+        return true;
     }
 
     unloadShader();
@@ -246,9 +251,9 @@ bool WallpaperWindow::loadShader(const QString& filePath, QString* errorOut)
     doneCurrent();
 
     if (!ok) {
+        // ShaderRenderer keeps the previous program when a compile fails, so whatever was
+        // on screen - that shader or a video - simply carries on.
         if (errorOut) *errorOut = compileError;
-        m_shaderMode = false;
-        m_shaderTimer->stop();
         return false;
     }
 

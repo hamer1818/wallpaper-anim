@@ -75,9 +75,9 @@ namespace SystemTray {
         
         // Play/Pause
         if (m_isPaused) {
-            AppendMenuW(hMenu, MF_STRING, ID_TRAY_PLAY, L"Play");
+            AppendMenuW(hMenu, MF_STRING, ID_TRAY_PLAY, Utf8ToWide(strings.trayPlay).c_str());
         } else {
-            AppendMenuW(hMenu, MF_STRING, ID_TRAY_PAUSE, L"Pause");
+            AppendMenuW(hMenu, MF_STRING, ID_TRAY_PAUSE, Utf8ToWide(strings.trayPause).c_str());
         }
         AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
         

@@ -5,12 +5,7 @@ $ErrorActionPreference = "Stop"
 $root = Join-Path $PSScriptRoot ".."
 
 $releaseDir = Join-Path $root "x64\Release"
-if (-not (Test-Path (Join-Path $releaseDir "WallpaperAnimWinUI.exe"))) {
-    Write-Error "x64\Release\WallpaperAnimWinUI.exe not found. Build Release/x64 first."
-}
-if (-not (Test-Path (Join-Path $releaseDir "yt-dlp.exe"))) {
-    Write-Error "x64\Release\yt-dlp.exe missing. Ensure yt-dlp.exe is next to the project and rebuild."
-}
+& (Join-Path $PSScriptRoot "check-payload.ps1")
 
 $stageDir = Join-Path $root "PortableStage"
 $zipPath  = Join-Path $root "WallpaperAnim-Portable.zip"

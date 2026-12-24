@@ -179,7 +179,7 @@ void App::setupTray()
     connect(m_settingsAction, &QAction::triggered, this, &App::ShowSettings);
 
     m_quitAction = m_trayMenu->addAction(QString::fromUtf8(strings.trayQuit));
-    connect(m_quitAction, &QAction::triggered, qApp, &QCoreApplication::quit);
+    connect(m_quitAction, &QAction::triggered, this, &App::Quit);
 
     m_tray = new QSystemTrayIcon(appIcon(), this);
     m_tray->setToolTip(QString::fromUtf8(strings.trayTooltip));
@@ -191,6 +191,11 @@ void App::setupTray()
         if (m_updateNoticeShown) showUpdatePrompt();
     });
     m_tray->show();
+}
+
+void App::Quit()
+{
+    QCoreApplication::exit(0);
 }
 
 void App::updateTrayState()
@@ -252,6 +257,11 @@ void App::onScreenRemoved(QScreen* screen)
 
 bool App::ApplyWallpaper(const QString& path, QString* errorOut)
 {
+    return applyWallpaper(path, true, errorOut);
+}
+
+bool App::applyWallpaper(const QString& path, bool moveToFront, QString* errorOut)
+{
     if (path.isEmpty()) return false;
     if (!QFileInfo::exists(path)) {
         if (errorOut) *errorOut = QStringLiteral("File not found: %1").arg(path);
@@ -272,7 +282,8 @@ bool App::ApplyWallpaper(const QString& path, QString* errorOut)
     }
 
     cfg.lastVideoPath = path.toStdString();
-    addToHistory(path, QFileInfo(path).completeBaseName(), Config::MediaTypeForPath(path.toStdString()));
+    addToHistory(path, QFileInfo(path).completeBaseName(), Config::MediaTypeForPath(path.toStdString()),
+                 moveToFront);
     manager.Save();
 
     // The Plasma wallpaper plugin follows config.json rather than a live connection.
@@ -299,7 +310,7 @@ bool App::ApplyWallpaper(const QString& path, QString* errorOut)
     return true;
 }
 
-void App::addToHistory(const QString& path, const QString& displayName, int type)
+void App::addToHistory(const QString& path, const QString& displayName, int type, bool moveToFront)
 {
     auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
     const std::string utf8Path = path.toStdString();
@@ -309,6 +320,7 @@ void App::addToHistory(const QString& path, const QString& displayName, int type
                                      return item.path == utf8Path;
                                  });
     if (existing != cfg.history.end()) {
+        if (!moveToFront) return;
         // Move it to the front so the library keeps most-recent-first order.
         Config::WallpaperHistoryItem item = *existing;
         cfg.history.erase(existing);
@@ -440,6 +452,12 @@ QStringList App::rotationCandidates() const
 
 void App::onRotationTimeout()
 {
+    // Applying a wallpaper takes over the Plasma desktop, so a timer must not do it once
+    // the user has handed the desktop back ("Restore Plasma wallpaper").
+    if (EffectiveBackend() == Config::BackendPlasma
+        && !Config::ConfigManager::GetInstance().GetConfig().plasmaWallpaperActive) {
+        return;
+    }
     NextWallpaper();
 }
 
@@ -451,20 +469,29 @@ void App::NextWallpaper()
     const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
     const QString current = QString::fromStdString(cfg.lastVideoPath);
 
-    QString next;
+    QStringList order;
     if (cfg.playlistShuffle) {
-        // Avoid repeating the current wallpaper when there is an alternative.
-        for (int attempt = 0; attempt < 8; ++attempt) {
-            next = candidates.at(QRandomGenerator::global()->bounded(candidates.size()));
-            if (next != current) break;
-        }
+        order = candidates;
+        std::shuffle(order.begin(), order.end(), *QRandomGenerator::global());
     } else {
-        int index = candidates.indexOf(current);
-        index = (index < 0) ? 0 : (index + 1) % candidates.size();
-        next = candidates.at(index);
+        const int index = candidates.indexOf(current); // -1 (not in the list) starts at 0
+        for (int step = 1; step <= candidates.size(); ++step) {
+            order << candidates.at((index + step) % candidates.size());
+        }
     }
 
-    if (!next.isEmpty() && next != current) ApplyWallpaper(next);
+    // Walk past entries that fail to load (a broken shader, say); stopping at the first
+    // one would leave the rotation stuck in front of it for good.
+    for (const QString& next : std::as_const(order)) {
+        if (next == current) continue;
+        // The library order must not change here: with every applied wallpaper moved to
+        // the front, "the one after the current one" is always the previous wallpaper and
+        // the rotation only ever alternates between two of them.
+        if (applyWallpaper(next, false, nullptr)) return;
+        // Media accepted, but plasmashell could not be switched: the next entry would hit
+        // the same wall.
+        if (CurrentWallpaper() == next) return;
+    }
 }
 
 void App::onMonitorTick()
@@ -532,7 +559,7 @@ void App::setupUpdater()
     });
     connect(m_updater, &Updater::installed, this, [this]() {
         m_restartRequested = true;
-        QCoreApplication::quit();
+        Quit();
     });
 
     // A failed check leaves the timestamp alone, so the next hourly poll retries it.

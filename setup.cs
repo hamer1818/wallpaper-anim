@@ -50,9 +50,10 @@ namespace Installer {
                         UpdateStatus("Eski sürüm kapatılıyor...");
                         foreach (var process in System.Diagnostics.Process.GetProcessesByName("WallpaperAnimWinUI")) {
                             process.Kill();
+                            process.WaitForExit(5000);
                         }
-                        System.Threading.Thread.Sleep(1000);
-                        Directory.Delete(targetDir, true);
+                        System.Threading.Thread.Sleep(500);
+                        RemoveOldVersion(targetDir);
                     }
                     Directory.CreateDirectory(targetDir);
 
@@ -89,6 +90,21 @@ namespace Installer {
             });
         }
         
+        // The app keeps the user's settings, downloaded videos and thumbnails in the folder it
+        // is installed to. Remove everything else so no stale program file is left behind.
+        static readonly string[] UserData = {
+            "config.json", "config.json.corrupt", "wallpaper.log", "YouTube", "Thumbnails"
+        };
+
+        static void RemoveOldVersion(string dir) {
+            foreach (string entry in Directory.GetFileSystemEntries(dir)) {
+                if (Array.Exists(UserData, name => string.Equals(name, Path.GetFileName(entry), StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (Directory.Exists(entry)) Directory.Delete(entry, true);
+                else File.Delete(entry);
+            }
+        }
+
         private void UpdateStatus(string text) {
             this.Invoke((MethodInvoker)delegate {
                 lblStatus.Text = text;

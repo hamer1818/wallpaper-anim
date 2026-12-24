@@ -8,6 +8,10 @@ namespace DesktopIntegration {
     // This allows the window to render behind desktop icons.
     bool SetupWallpaperWindow(HWND hwnd);
 
+    // Re-fits the (already parented) window to the current virtual desktop. Call after a
+    // resolution / monitor layout change.
+    void FitToVirtualDesktop(HWND hwnd);
+
     // Reverts the wallpaper window to a normal window (detaches from WorkerW).
     void RestoreWallpaperWindow(HWND hwnd);
 

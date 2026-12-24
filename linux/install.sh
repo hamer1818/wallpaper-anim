@@ -264,6 +264,13 @@ To install regardless, re-run with --force."
     fi
 fi
 
+# Before anything is stopped: a dry run must leave the running wallpaper alone.
+if [[ ${DRY_RUN} -eq 1 ]]; then
+    info ""
+    info "${YEL}--dry-run: stopping before${OFF} ${SUDO[*]:-} pacman -U --noconfirm ${PKG}"
+    exit 0
+fi
+
 # --- stop, install, restart -------------------------------------------------------
 WAS_RUNNING=0
 if pgrep -x wallpaperanim >/dev/null 2>&1; then
@@ -277,24 +284,22 @@ if pgrep -x wallpaperanim >/dev/null 2>&1; then
     pgrep -x wallpaperanim >/dev/null 2>&1 && pkill -x wallpaperanim
 fi
 
-if [[ ${DRY_RUN} -eq 1 ]]; then
-    info ""
-    info "${YEL}--dry-run: stopping before${OFF} ${SUDO[*]:-} pacman -U --noconfirm ${PKG}"
-    exit 0
-fi
+relaunch() {
+    [[ ${RESTART} -eq 1 && ${WAS_RUNNING} -eq 1 ]] && have wallpaperanim || return 0
+    info "Restarting WallpaperAnim ..."
+    (setsid wallpaperanim --background >/dev/null 2>&1 &)
+}
 
 info ""
 info "Installing ${NEW_VERSION} ..."
 "${SUDO[@]}" pacman -U --noconfirm "${PKG}" 2>&1 | tee -a "${LOG}"
 if [[ "${PIPESTATUS[0]}" -ne 0 ]]; then
+    relaunch # the previous version is still installed; do not leave the desktop bare
     die "pacman refused the package.
 If it complains about dependencies, run 'sudo pacman -Syu' and try again."
 fi
 
-if [[ ${RESTART} -eq 1 && ${WAS_RUNNING} -eq 1 ]] && have wallpaperanim; then
-    info "Restarting WallpaperAnim ..."
-    (setsid wallpaperanim --background >/dev/null 2>&1 &)
-fi
+relaunch
 
 info ""
 info "${GRN}WallpaperAnim ${NEW_VERSION} installed.${OFF}"

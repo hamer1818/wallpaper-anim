@@ -15,14 +15,7 @@ $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 
 $releaseDir = Join-Path $root "x64\Release"
-if (-not (Test-Path (Join-Path $releaseDir "WallpaperAnimWinUI.exe"))) {
-    Write-Error "x64\Release\WallpaperAnimWinUI.exe bulunamadi. Once build.bat ile Release derleyin."
-}
-
-# yt-dlp.exe must ship with the app so YouTube downloads work after install.
-if (-not (Test-Path (Join-Path $releaseDir "yt-dlp.exe"))) {
-    Write-Error "x64\Release\yt-dlp.exe eksik. vcxproj artik kopyalamali; Release'i yeniden derleyin."
-}
+& (Join-Path $root "scripts\check-payload.ps1")
 
 $stageDir = Join-Path $root "SetupStage"
 $appZip   = Join-Path $root "app.zip"

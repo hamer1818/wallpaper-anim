@@ -39,6 +39,13 @@ namespace Config {
             return ext;
         }
 
+        // Save() rewrites the whole document from what Load() managed to read, so a file
+        // that did not parse completely has to be set aside or its contents are lost.
+        void KeepUnreadableCopy(const std::string& path) {
+            std::error_code ec;
+            fs::copy_file(path, path + ".corrupt", fs::copy_options::overwrite_existing, ec);
+        }
+
     } // namespace
 
     std::string ConfigDir() {
@@ -83,7 +90,8 @@ namespace Config {
         try {
             file >> j;
         } catch (...) {
-            return; // Keep defaults on a corrupt file rather than wiping it.
+            KeepUnreadableCopy(m_configPath);
+            return; // Keep defaults.
         }
 
         try {
@@ -148,6 +156,7 @@ namespace Config {
             m_config.configVersion = kCurrentConfigVersion;
         } catch (...) {
             // Keep whatever was parsed successfully.
+            KeepUnreadableCopy(m_configPath);
         }
     }
 

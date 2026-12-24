@@ -96,6 +96,8 @@ namespace PlasmaIntegration {
             QString escaped = value;
             escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
             escaped.replace(QLatin1Char('\''), QStringLiteral("\\'"));
+            escaped.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+            escaped.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
             return escaped;
         }
 
@@ -179,12 +181,14 @@ namespace PlasmaIntegration {
                 // Seed the plugin's state in the same call, so it has something to play
                 // the moment plasmashell instantiates it.
                 const auto& cfg = Config::ConfigManager::GetInstance().GetConfig();
+                // One arg() call for everything: a chained one would rescan the path that
+                // was just inserted and mangle names like "a%2Fb.mp4".
                 script += QStringLiteral(
                               "    wpaTargets[i].currentConfigGroup = ['Wallpaper', '%1', 'General'];\n"
                               "    wpaTargets[i].writeConfig('MediaPath', '%2');\n"
                               "    wpaTargets[i].writeConfig('FitMode', %3);\n")
-                              .arg(pluginId, jsQuote(QString::fromStdString(cfg.lastVideoPath)))
-                              .arg(cfg.fitMode);
+                              .arg(pluginId, jsQuote(QString::fromStdString(cfg.lastVideoPath)),
+                                   QString::number(cfg.fitMode));
             }
             // Report back how many containments were touched: an empty target list is
             // the difference between "the wallpaper changed" and "the call succeeded".
@@ -392,6 +396,7 @@ namespace PlasmaIntegration {
             return false;
         }
 
+        // A single arg() call, for the reason given in setWallpaperPlugin().
         const QString script = desktopListPrologue()
                                + QStringLiteral(
                                    "for (var i = 0; i < wpaTargets.length; i++) {\n"
@@ -404,9 +409,9 @@ namespace PlasmaIntegration {
                                    "    wpaTargets[i].writeConfig('Paused', %4);\n"
                                    "    wpaTargets[i].reloadConfig();\n"
                                    "}\n")
-                                     .arg(QString::fromUtf8(kPluginId), jsQuote(mediaPath))
-                                     .arg(fitMode)
-                                     .arg(paused ? QStringLiteral("true") : QStringLiteral("false"));
+                                     .arg(QString::fromUtf8(kPluginId), jsQuote(mediaPath),
+                                          QString::number(fitMode),
+                                          paused ? QStringLiteral("true") : QStringLiteral("false"));
 
         QDBusInterface shell(QStringLiteral("org.kde.plasmashell"),
                              QStringLiteral("/PlasmaShell"),

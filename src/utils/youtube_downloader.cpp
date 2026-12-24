@@ -1,6 +1,7 @@
 #include "youtube_downloader.h"
 #include <windows.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <thread>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -33,20 +34,30 @@ namespace {
         return GetExeDirW() + L"ffmpeg.exe";
     }
 
-    // ANSI (CP_ACP) narrow path, matching what CreateProcessA expects.
-    std::string ToAnsi(const std::wstring& ws) {
-        int len = WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, NULL, 0, NULL, NULL);
-        if (len <= 0) return "";
-        std::string s(len - 1, '\0');
-        WideCharToMultiByte(CP_ACP, 0, ws.c_str(), -1, &s[0], len, NULL, NULL);
-        return s;
+    std::wstring Utf8ToWide(const std::string& s) {
+        int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), NULL, 0);
+        std::wstring w(len > 0 ? len : 0, L'\0');
+        if (len > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), &w[0], len);
+        return w;
     }
 
-    std::string GetYtDlpPathA() {
-        return ToAnsi(GetYtDlpPathW());
+    // The URL as the last command line argument. It is user input: quotes and trailing
+    // backslashes would break out of the quoting, and "--" stops a leading '-' from being
+    // read as an option.
+    std::wstring UrlArg(const std::string& url) {
+        std::wstring w = Utf8ToWide(url);
+        w.erase(std::remove(w.begin(), w.end(), L'"'), w.end());
+        w.erase(w.find_last_not_of(L"\\ \t\r\n") + 1);
+        return L" -- \"" + w + L"\"";
     }
 
-    CmdResult RunCommandHidden(const std::string& cmd, std::function<void(const std::string&)> onLine = nullptr) {
+    // yt-dlp for fetching exactly one video, whatever the link: --no-playlist picks the video
+    // out of a "watch?v=...&list=..." link, --playlist-items guards against a playlist itself.
+    std::wstring YtDlpSingleVideo() {
+        return L"\"" + GetYtDlpPathW() + L"\" --no-playlist --playlist-items 1";
+    }
+
+    CmdResult RunCommandHidden(const std::wstring& cmd, std::function<void(const std::string&)> onLine = nullptr) {
         CmdResult res = { -1, "" };
         SECURITY_ATTRIBUTES sa;
         sa.nLength = sizeof(sa);
@@ -57,7 +68,7 @@ namespace {
         if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return res;
         SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
-        STARTUPINFOA si;
+        STARTUPINFOW si;
         ZeroMemory(&si, sizeof(si));
         si.cb = sizeof(si);
         si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
@@ -68,8 +79,8 @@ namespace {
         PROCESS_INFORMATION pi;
         ZeroMemory(&pi, sizeof(pi));
         
-        std::string mutableCmd = cmd;
-        if (!CreateProcessA(NULL, &mutableCmd[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        std::wstring mutableCmd = cmd;
+        if (!CreateProcessW(NULL, &mutableCmd[0], NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
             CloseHandle(hRead);
             CloseHandle(hWrite);
             return res;
@@ -124,75 +135,102 @@ namespace Utils {
         return dir;
     }
 
-    void YouTubeDownloader::FetchResolutionsAsync(const std::string& url, std::function<void(bool, const std::vector<YouTubeResolution>&, const std::string&, const std::string&)> callback) {
+    // value() throws when the key exists but is null, which yt-dlp uses for "unknown".
+    static std::string StringField(const json& j, const char* key) {
+        auto it = j.find(key);
+        return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+    }
+
+    static int IntField(const json& j, const char* key) {
+        auto it = j.find(key);
+        return it != j.end() && it->is_number() ? (int)it->get<double>() : 0;
+    }
+
+    LinkInfo YouTubeDownloader::ParseInfo(const std::string& jsonText) {
+        const json j = json::parse(jsonText);
+        LinkInfo info;
+        info.success = true;
+        info.title = StringField(j, "title");
+
+        if (j.contains("entries") && j["entries"].is_array()) {
+            info.isPlaylist = true;
+            for (const auto& e : j["entries"]) {
+                if (!e.is_object()) continue; // unavailable videos can be null
+                // A channel's front page lists its tabs, which are playlists themselves.
+                if (e.contains("entries") || StringField(e, "ie_key") == "YoutubeTab") continue;
+                PlaylistEntry entry;
+                entry.url = StringField(e, "url");
+                if (entry.url.empty()) entry.url = StringField(e, "webpage_url");
+                entry.title = StringField(e, "title");
+                entry.durationSec = IntField(e, "duration");
+                if (entry.url.empty()) continue;
+                if (entry.title == "[Private video]" || entry.title == "[Deleted video]") continue;
+                if (entry.title.empty()) entry.title = entry.url;
+                info.entries.push_back(std::move(entry));
+            }
+            return info;
+        }
+
+        if (j.contains("formats") && j["formats"].is_array()) {
+            for (const auto& f : j["formats"]) {
+                const std::string vcodec = StringField(f, "vcodec");
+                const int height = IntField(f, "height");
+                if (vcodec.empty() || vcodec == "none" || height <= 0) continue;
+                // One entry per height is enough.
+                if (std::any_of(info.resolutions.begin(), info.resolutions.end(),
+                                [&](const YouTubeResolution& r) { return r.height == height; })) continue;
+                info.resolutions.push_back({ StringField(f, "format_id"), height, StringField(f, "ext") });
+            }
+        }
+        std::sort(info.resolutions.begin(), info.resolutions.end(),
+                  [](const YouTubeResolution& a, const YouTubeResolution& b) { return a.height > b.height; });
+        return info;
+    }
+
+    void YouTubeDownloader::FetchInfoAsync(const std::string& url, std::function<void(const LinkInfo&)> callback) {
         std::thread([url, callback]() {
+            auto fail = [&callback](const std::string& message) {
+                LinkInfo info;
+                info.errorMessage = message;
+                callback(info);
+            };
+
             // Check if yt-dlp.exe exists next to the executable
             if (GetFileAttributesW(GetYtDlpPathW().c_str()) == INVALID_FILE_ATTRIBUTES) {
-                callback(false, {}, "", "HATA: yt-dlp.exe bulunamadi! Lutfen uygulamanin bulundugu klasorde yt-dlp.exe oldugundan emin olun.");
+                fail("HATA: yt-dlp.exe bulunamadi! Lutfen uygulamanin bulundugu klasorde yt-dlp.exe oldugundan emin olun.");
                 return;
             }
 
-            std::string cmd = "\"" + GetYtDlpPathA() + "\" -J --no-playlist \"" + url + "\"";
-            
+            // --flat-playlist lists a playlist without resolving each video, so even long
+            // lists come back in seconds. It has no effect on a single video.
+            const std::wstring cmd = L"\"" + GetYtDlpPathW() + L"\" -J --flat-playlist --no-playlist --playlist-end " +
+                                     std::to_wstring(kMaxPlaylistEntries) + L" --no-warnings" + UrlArg(url);
             CmdResult execRes = RunCommandHidden(cmd);
             if (execRes.exitCode == -1 && execRes.output.empty()) {
-                callback(false, {}, "", "HATA: yt-dlp.exe baslatilamadi (CreateProcess failed).");
+                fail("HATA: yt-dlp.exe baslatilamadi (CreateProcess failed).");
+                return;
+            }
+            if (execRes.exitCode != 0) {
+                fail("yt-dlp returned error code: " + std::to_string(execRes.exitCode) + "\n" + execRes.output);
                 return;
             }
 
-            int retCode = execRes.exitCode;
+            // stderr shares the pipe, so messages may surround the JSON object.
             std::string result = execRes.output;
-
-            try {
-                if (retCode != 0) {
-                    throw std::runtime_error("yt-dlp returned error code: " + std::to_string(retCode) + "\n" + result);
-                }
-
-                // yt-dlp can sometimes print WARNING messages to stdout before the JSON.
-                // We find the first '{' to ensure we only parse the JSON part.
-                size_t jsonStart = result.find('{');
-                if (jsonStart != std::string::npos) {
-                    result = result.substr(jsonStart);
-                }
-
-                json j = json::parse(result);
-                std::string title = j.value("title", "Unknown Title");
-                std::vector<YouTubeResolution> resolutions;
-
-                if (j.contains("formats")) {
-                    for (auto& f : j["formats"]) {
-                        if (f.contains("vcodec") && f["vcodec"] != "none" && f.contains("height") && !f["height"].is_null()) {
-                            YouTubeResolution res;
-                            res.format_id = f.value("format_id", "");
-                            res.height = f.value("height", 0);
-                            res.ext = f.value("ext", "mp4");
-                            
-                            // Only add if not already present or better
-                            bool found = false;
-                            for (auto& existing : resolutions) {
-                                if (existing.height == res.height) {
-                                    found = true;
-                                    break;
-                                }
-                            }
-                            if (!found && res.height > 0) {
-                                resolutions.push_back(res);
-                            }
-                        }
-                    }
-                }
-                
-                // Sort descending by height
-                std::sort(resolutions.begin(), resolutions.end(), [](const YouTubeResolution& a, const YouTubeResolution& b) {
-                    return a.height > b.height;
-                });
-
-                callback(true, resolutions, title, "");
-            } catch (const std::exception& e) {
-                callback(false, {}, "", "HATA: JSON parcalama basarisiz veya video bulunamadi.\nDetay:\n" + std::string(e.what()));
-            } catch (...) {
-                callback(false, {}, "", "HATA: Bilinmeyen bir hata olustu.\nCikti:\n" + result);
+            size_t jsonStart = result.find('{');
+            size_t jsonEnd = result.rfind('}');
+            if (jsonStart != std::string::npos && jsonEnd != std::string::npos && jsonEnd > jsonStart) {
+                result = result.substr(jsonStart, jsonEnd - jsonStart + 1);
             }
+
+            LinkInfo info;
+            try {
+                info = ParseInfo(result);
+            } catch (const std::exception& e) {
+                info = LinkInfo();
+                info.errorMessage = "HATA: JSON parcalama basarisiz.\nDetay:\n" + std::string(e.what());
+            }
+            callback(info);
         }).detach();
     }
 
@@ -208,17 +246,17 @@ namespace Utils {
 
         std::thread([url, maxHeight, progress, callback]() {
             std::wstring cacheDir = GetCacheDirectory();
-            // Use CP_ACP (not CP_UTF8): the command line is passed to CreateProcessA,
-            // so the path must be in the system ANSI codepage. The cache dir lives
-            // under %LocalAppData%, which contains the (possibly non-ASCII) user name.
-            std::string cacheDirMbs = ToAnsi(cacheDir);
+            // '%' starts a field in yt-dlp's output template, and the user name may hold one.
+            std::wstring outTemplate;
+            for (wchar_t c : cacheDir) outTemplate += (c == L'%') ? L"%%" : std::wstring(1, c);
+            outTemplate += L"\\%(id)s.%(ext)s";
 
             if (GetFileAttributesW(GetYtDlpPathW().c_str()) == INVALID_FILE_ATTRIBUTES) {
                 callback(false, L"", "HATA: yt-dlp.exe bulunamadi!");
                 return;
             }
 
-            std::string ytDlp = GetYtDlpPathA();
+            const std::wstring ytDlp = YtDlpSingleVideo();
 
             // Merging separate video+audio streams requires ffmpeg. When it ships next to
             // us we can grab the best H.264 up to the height cap and merge; without it we
@@ -249,9 +287,10 @@ namespace Utils {
                     "22/18";
             }
 
-            std::string ffmpegArg = hasFfmpeg ? (" --ffmpeg-location \"" + ToAnsi(ffmpegW) + "\"") : std::string();
+            std::wstring ffmpegArg = hasFfmpeg ? (L" --ffmpeg-location \"" + ffmpegW + L"\"") : std::wstring();
 
-            std::string cmd = "\"" + ytDlp + "\" -f \"" + fmt + "\" --merge-output-format mp4" + ffmpegArg + " -o \"" + cacheDirMbs + "\\%(id)s.%(ext)s\" --newline \"" + url + "\"";
+            std::wstring cmd = ytDlp + L" -f \"" + Utf8ToWide(fmt) + L"\" --merge-output-format mp4" + ffmpegArg +
+                               L" -o \"" + outTemplate + L"\" --newline" + UrlArg(url);
             
             std::regex progRegex(R"(\[download\]\s+([0-9.]+)%)");
             CmdResult execRes = RunCommandHidden(cmd, [&](const std::string& line) {
@@ -273,20 +312,21 @@ namespace Utils {
             std::string result = execRes.output;
 
             if (retCode == 0) {
-                // To get the final filename, we can parse it from yt-dlp output or just run a quick -O to get filename
-                std::string nameCmd = "\"" + ytDlp + "\" --get-filename --no-warnings -o \"" + cacheDirMbs + "\\%(id)s.mp4\" \"" + url + "\"";
-                CmdResult nameRes = RunCommandHidden(nameCmd);
-                std::string finalPath = nameRes.output;
+                // Ask only for the bare file name (the id is plain ASCII) and put the directory
+                // in front ourselves: yt-dlp prints to a pipe in the ANSI code page, which
+                // mangles a cache path containing a non-ASCII user name.
+                CmdResult nameRes = RunCommandHidden(ytDlp + L" --get-filename --no-warnings -o \"%(id)s.mp4\"" + UrlArg(url));
+                std::string name = nameRes.output;
+                name.erase(name.find_last_not_of(" \n\r\t") + 1);
+                name.erase(0, name.find_last_of('\n') + 1);
 
-                if (!finalPath.empty()) {
-                    finalPath.erase(finalPath.find_last_not_of(" \n\r\t") + 1);
+                std::wstring finalPath = cacheDir + L"\\" + Utf8ToWide(name);
+                if (nameRes.exitCode != 0 || name.empty() ||
+                    GetFileAttributesW(finalPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                    callback(false, L"", "HATA: Indirilen dosya bulunamadi.\nCikti:\n" + nameRes.output);
+                    return;
                 }
-
-                int size_needed = MultiByteToWideChar(CP_UTF8, 0, &finalPath[0], (int)finalPath.size(), NULL, 0);
-                std::wstring wPath(size_needed, 0);
-                MultiByteToWideChar(CP_UTF8, 0, &finalPath[0], (int)finalPath.size(), &wPath[0], size_needed);
-                
-                callback(true, wPath, "");
+                callback(true, finalPath, "");
             } else {
                 callback(false, L"", "HATA: Video indirilirken hata olustu. Hata Kodu: " + std::to_string(retCode) + "\nCikti:\n" + result);
             }

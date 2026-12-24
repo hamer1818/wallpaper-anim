@@ -76,7 +76,8 @@ namespace Render {
 
     VideoPlayer::~VideoPlayer() {
         Cleanup();
-        MFShutdown();
+        m_deviceManager.Reset(); // an MF object: must go before MFShutdown
+        if (m_mfStarted) MFShutdown();
     }
 
     void VideoPlayer::Cleanup() {
@@ -97,6 +98,7 @@ namespace Render {
             OutputDebugStringW(L"[VideoPlayer] MFStartup failed\n");
             return false;
         }
+        m_mfStarted = true;
 
         if (!SetupShaders()) {
             OutputDebugStringW(L"[VideoPlayer] SetupShaders failed\n");
@@ -285,6 +287,11 @@ namespace Render {
         }
         if (FAILED(hr)) return false;
 
+        // A wallpaper is silent. Audio streams are selected by default, and since nobody reads
+        // them the reader would keep queueing their samples in memory for the whole file.
+        m_sourceReader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        m_sourceReader->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+
         ComPtr<IMFMediaType> mediaType;
         hr = MFCreateMediaType(&mediaType);
         if (FAILED(hr)) return false;
@@ -328,7 +335,9 @@ namespace Render {
         m_isBT709 = (m_videoHeight > 576);
         UINT32 yuvMatrix = 0;
         if (SUCCEEDED(outputType->GetUINT32(MF_MT_YUV_MATRIX, &yuvMatrix))) {
-            m_isBT709 = (yuvMatrix != MFVideoTransferMatrix_BT601);
+            // Any other value (notably "unknown") says nothing, so keep the heuristic.
+            if (yuvMatrix == MFVideoTransferMatrix_BT709) m_isBT709 = true;
+            else if (yuvMatrix == MFVideoTransferMatrix_BT601) m_isBT709 = false;
         }
 
         // Push the matrix selection into the pixel shader's constant buffer.
@@ -392,6 +401,7 @@ namespace Render {
         }
 
         m_lastFrameTime = 0;
+        m_readCost = 0.0;
         m_isPlaying = true;
         return true;
     }
@@ -405,34 +415,64 @@ namespace Render {
 
         LARGE_INTEGER li;
         QueryPerformanceCounter(&li);
-        LONGLONG currentTime = li.QuadPart;
+        const LONGLONG currentTime = li.QuadPart;
+        const double frameTicks = (double)m_timerFreq / m_fps;
 
+        // Frames are scheduled on a fixed timeline rather than "one frame after the last
+        // draw", which would accumulate every delay into slow motion. When we are called
+        // less often than the video's own rate (e.g. a 60 fps video under the 30 fps cap)
+        // several frames are due at once and all but the last are dropped.
+        int framesDue = 1;
+        LONGLONG dueTime = currentTime;
         if (m_lastFrameTime != 0) {
-            double elapsedSeconds = (double)(currentTime - m_lastFrameTime) / m_timerFreq;
-            if (elapsedSeconds < (1.0 / m_fps)) {
-                return false; // Not time for the next frame yet
+            const double elapsed = (double)(currentTime - m_lastFrameTime) / frameTicks;
+            // A quarter frame of slack keeps vsync jitter from skipping/doubling frames.
+            const double due = elapsed + 0.25;
+            if (due < 1.0) return false; // Not time for the next frame yet
+
+            // Resync instead of catching up after a pause or stall, and when decoding is
+            // too slow to afford frames that are only thrown away.
+            const bool canDrop = m_readCost * m_timerFreq < frameTicks * 0.8;
+            if (due < 9.0 && elapsed * frameTicks < 0.5 * m_timerFreq && (due < 2.0 || canDrop)) {
+                framesDue = (int)due;
+                dueTime = m_lastFrameTime + (LONGLONG)(framesDue * frameTicks);
             }
         }
 
-        DWORD streamIndex, flags;
-        LONGLONG timestamp;
+        HRESULT hr = S_OK;
         ComPtr<IMFSample> sample;
+        bool rewound = false;
+        int framesRead = 0;
+        // The reader may return empty samples (stream ticks), hence the bounded extra tries.
+        for (int tries = 0; framesRead < framesDue && tries < framesDue + 16; ++tries) {
+            DWORD streamIndex = 0, flags = 0;
+            LONGLONG timestamp = 0;
+            ComPtr<IMFSample> next;
+            hr = m_sourceReader->ReadSample(
+                (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+                0, &streamIndex, &flags, &timestamp, &next);
+            if (FAILED(hr)) return false;
 
-        HRESULT hr = m_sourceReader->ReadSample(
-            (DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM,
-            0, &streamIndex, &flags, &timestamp, &sample);
-
-        if (FAILED(hr)) return false;
-
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
-            PROPVARIANT var = {};
-            var.vt = VT_I8;
-            var.hVal.QuadPart = 0;
-            m_sourceReader->SetCurrentPosition(GUID_NULL, var);
-            return false;
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+                if (rewound) break; // nothing decodable between start and end
+                rewound = true;
+                PROPVARIANT var = {};
+                var.vt = VT_I8;
+                var.hVal.QuadPart = 0;
+                m_sourceReader->SetCurrentPosition(GUID_NULL, var);
+                continue;
+            }
+            if (next) {
+                sample = next;
+                ++framesRead;
+            }
         }
-
         if (!sample) return false;
+
+        QueryPerformanceCounter(&li);
+        const double cost = (double)(li.QuadPart - currentTime) / m_timerFreq / framesRead;
+        m_readCost = m_readCost == 0.0 ? cost : m_readCost + (cost - m_readCost) * 0.1;
+        m_lastFrameTime = dueTime;
 
         // Zero-copy GPU path: the sample is already an NV12 texture on our device, so we
         // GPU-copy it into the SRV texture — no CPU mapping or memcpy at all.
@@ -445,7 +485,6 @@ namespace Render {
                 if (SUCCEEDED(dxgi->GetResource(IID_PPV_ARGS(&dtex)))) {
                     dxgi->GetSubresourceIndex(&subIdx);
                     m_context->CopySubresourceRegion(m_nv12Tex.Get(), 0, 0, 0, 0, dtex.Get(), subIdx, nullptr);
-                    m_lastFrameTime = currentTime;
                     return true;
                 }
             }
@@ -476,7 +515,10 @@ namespace Render {
         ComPtr<IMF2DBuffer2> buf2d;
         if (SUCCEEDED(buffer.As(&buf2d))) {
             BYTE* scan0 = nullptr; LONG pitch = 0; BYTE* bufStart = nullptr; DWORD bufLen = 0;
-            if (SUCCEEDED(buf2d->Lock2DSize(MF2DBuffer_LockFlags_Read, &scan0, &pitch, &bufStart, &bufLen)) && pitch > 0) {
+            const bool locked = SUCCEEDED(buf2d->Lock2DSize(MF2DBuffer_LockFlags_Read, &scan0, &pitch, &bufStart, &bufLen));
+            if (locked && pitch <= 0) {
+                buf2d->Unlock2D(); // bottom-up layout: use the plain lock below instead
+            } else if (locked) {
                 srcData = scan0;
                 srcStride = (UINT)pitch;
                 // Total buffer holds luma + half-height chroma at the same pitch:
@@ -514,7 +556,6 @@ namespace Render {
             m_context->Unmap(m_texUV.Get(), 0);
         }
 
-        m_lastFrameTime = currentTime; // Update timer ONLY if we successfully processed a frame
         if (used2D) buf2d->Unlock2D();
         else buffer->Unlock();
         return true;

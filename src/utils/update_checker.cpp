@@ -227,18 +227,23 @@ namespace Utils {
         if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
             WinHttpReceiveResponse(hRequest, NULL)) {
 
+            // An error page is not an update.
+            DWORD status = 0, statusLen = sizeof(status);
+            WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusLen, WINHTTP_NO_HEADER_INDEX);
+
             // Get content length for progress
             DWORD contentLength = 0;
-            DWORD bufferLen = sizeof(contentLength);
-            DWORD headerIndex = WINHTTP_NO_HEADER_INDEX;
             wchar_t clBuf[32] = {};
             DWORD clBufLen = sizeof(clBuf);
-            if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, clBuf, &clBufLen, &headerIndex)) {
+            if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, clBuf, &clBufLen, WINHTTP_NO_HEADER_INDEX)) {
                 contentLength = (DWORD)_wtoi(clBuf);
             }
 
             std::ofstream outFile(destPath, std::ios::binary);
-            if (!outFile.is_open()) {
+            if (status != 200) {
+                outError = "Sunucu hatasi: HTTP " + std::to_string(status);
+            } else if (!outFile.is_open()) {
                 outError = "Dosya olusturulamadi: indirme hedefi.";
             } else {
                 DWORD totalRead = 0;
@@ -264,7 +269,11 @@ namespace Utils {
                 } while (dwSize > 0);
 
                 outFile.close();
-                if (totalRead > 0) {
+                if (outFile.fail()) {
+                    outError = "Dosya diske yazilamadi.";
+                } else if (contentLength > 0 && totalRead != contentLength) {
+                    outError = "Indirme yarida kesildi.";
+                } else if (totalRead > 0) {
                     success = true;
                     if (progress) progress->store(1.0f);
                 } else {
@@ -282,30 +291,25 @@ namespace Utils {
     }
 
     // --------------------------------------------------------------------------
-    // Extract ZIP with the tar.exe (bsdtar) that ships with Windows 10 1803+
+    // Extract ZIP with the tar.exe that ships with Windows 10 1803+ (our minimum is 1809)
     // --------------------------------------------------------------------------
 
-    // The Shell's CopyHere was used here before, but it is asynchronous and gives no
-    // completion signal: a slow disk could leave a half-extracted package that the
-    // updater script would then copy over the install. tar.exe is synchronous and
-    // reports failure through its exit code. WinAppSDK needs 1809, so it always exists.
-    //
-    // zipName and folderName are relative to workDir, which keeps user names with
-    // non-ASCII characters out of the command line.
-    static bool ExtractZip(const std::wstring& workDir, const std::wstring& zipName,
-                           const std::wstring& folderName, std::string& outError) {
-        CreateDirectoryW((workDir + folderName).c_str(), NULL);
+    // Extracts tempDir\zipName into tempDir\destName and waits for it to finish. (The Shell's
+    // CopyHere returns before the copy is done, so a slow disk got a half-extracted update.)
+    // The names are ASCII and relative because tar.exe mishandles non-ASCII arguments.
+    static bool ExtractZip(const std::wstring& tempDir, const std::wstring& zipName,
+                           const std::wstring& destName, std::string& outError) {
+        CreateDirectoryW((tempDir + destName).c_str(), NULL);
 
         wchar_t systemDir[MAX_PATH];
         GetSystemDirectoryW(systemDir, MAX_PATH);
-        std::wstring tarPath = std::wstring(systemDir) + L"\\tar.exe";
-        std::wstring cmdLine = L"\"" + tarPath + L"\" -xf " + zipName + L" -C " + folderName;
+        std::wstring cmdLine = L"\"" + std::wstring(systemDir) + L"\\tar.exe\" -xf " + zipName + L" -C " + destName;
 
         STARTUPINFOW si = {};
         si.cb = sizeof(si);
         PROCESS_INFORMATION pi = {};
-        if (!CreateProcessW(tarPath.c_str(), &cmdLine[0], NULL, NULL, FALSE,
-                            CREATE_NO_WINDOW, NULL, workDir.c_str(), &si, &pi)) {
+        if (!CreateProcessW(NULL, &cmdLine[0], NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL,
+                            tempDir.c_str(), &si, &pi)) {
             outError = "tar.exe baslatilamadi.";
             return false;
         }
@@ -314,7 +318,6 @@ namespace Utils {
         GetExitCodeProcess(pi.hProcess, &exitCode);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-
         if (exitCode != 0) {
             outError = "ZIP dosyasi acilamadi.";
             return false;
@@ -387,36 +390,34 @@ namespace Utils {
         GetTempPathW(MAX_PATH, tempPath);
         std::wstring batPath = std::wstring(tempPath) + L"wallpaper_updater.bat";
 
-        // Convert wstrings to narrow for the batch file
-        // Use the wide paths directly in the batch with proper quoting
         char pidStr[16];
         sprintf_s(pidStr, "%lu", pid);
 
-        // Write batch file (UTF-8/ANSI batch)
+        // Write batch file (plain ASCII, see the environment variables below)
         std::ofstream bat(batPath);
         if (!bat.is_open()) {
             outError = "Guncelleme script'i olusturulamadi.";
             return false;
         }
 
-        // The script switches to code page 65001, so its paths have to be UTF-8 (a user
-        // folder like C:/Users/Gökçe breaks otherwise).
-        auto wtoNarrow = [](const std::wstring& ws) -> std::string {
-            int len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, NULL, 0, NULL, NULL);
-            std::string s(len - 1, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, &s[0], len, NULL, NULL);
-            return s;
-        };
-
-        std::string narrowSourceDir = wtoNarrow(sourceDir);
-        std::string narrowExeDir = wtoNarrow(exeDir);
-        std::string narrowExePath = wtoNarrow(exePath);
-        std::string narrowExtractedFolder = wtoNarrow(extractedFolder);
-        std::string narrowZipPath = wtoNarrow(std::wstring(tempPath) + L"WallpaperAnim_update.zip");
-        std::string narrowBatPath = wtoNarrow(batPath);
+        // The script gets its paths through environment variables it inherits instead of
+        // having them written into it: a batch file is read in the console's code page, so
+        // non-ASCII user names came out wrong, and a '%' in a path would be expanded.
+        const std::wstring zipPath = std::wstring(tempPath) + L"WallpaperAnim_update.zip";
+        if (!SetEnvironmentVariableW(L"WPA_SOURCE", sourceDir.c_str()) ||
+            !SetEnvironmentVariableW(L"WPA_TARGET", exeDir.c_str()) ||
+            !SetEnvironmentVariableW(L"WPA_EXE", exePath.c_str()) ||
+            !SetEnvironmentVariableW(L"WPA_EXTRACTED", extractedFolder.c_str()) ||
+            !SetEnvironmentVariableW(L"WPA_ZIP", zipPath.c_str())) {
+            outError = "Guncelleme script'i hazirlanamadi.";
+            return false;
+        }
 
         bat << "@echo off" << std::endl;
-        bat << "chcp 65001 >nul 2>&1" << std::endl;
+        bat << "REM Only the app can run this; without its variables the paths would be empty" << std::endl;
+        for (const char* name : { "SOURCE", "TARGET", "EXE", "EXTRACTED", "ZIP" }) {
+            bat << "if not defined WPA_" << name << " exit /b 1" << std::endl;
+        }
         bat << "echo WallpaperAnim guncelleniyor..." << std::endl;
         bat << "echo Uygulamanin kapanmasi bekleniyor..." << std::endl;
         bat << std::endl;
@@ -426,20 +427,20 @@ namespace Utils {
         bat << std::endl;
         bat << "REM Copy new files over old ones" << std::endl;
         bat << "echo Yeni dosyalar kopyalaniyor..." << std::endl;
-        bat << "xcopy /E /Y /Q \"" << narrowSourceDir << "\\*\" \"" << narrowExeDir << "\\\" >nul 2>&1" << std::endl;
+        bat << "xcopy /E /I /Y /Q \"%WPA_SOURCE%\\*\" \"%WPA_TARGET%\" >nul 2>&1" << std::endl;
         bat << std::endl;
         bat << "REM Restart the application" << std::endl;
         bat << "echo Uygulama yeniden baslatiliyor..." << std::endl;
-        bat << "start \"\" \"" << narrowExePath << "\"" << std::endl;
+        bat << "start \"\" \"%WPA_EXE%\"" << std::endl;
         bat << std::endl;
         bat << "REM Cleanup temp files" << std::endl;
         bat << "echo Gecici dosyalar temizleniyor..." << std::endl;
         bat << "timeout /t 2 /nobreak >nul" << std::endl;
-        bat << "rmdir /S /Q \"" << narrowExtractedFolder << "\" >nul 2>&1" << std::endl;
-        bat << "del /F /Q \"" << narrowZipPath << "\" >nul 2>&1" << std::endl;
+        bat << "rmdir /S /Q \"%WPA_EXTRACTED%\" >nul 2>&1" << std::endl;
+        bat << "del /F /Q \"%WPA_ZIP%\" >nul 2>&1" << std::endl;
         bat << std::endl;
         bat << "REM Delete self" << std::endl;
-        bat << "del /F /Q \"" << narrowBatPath << "\" >nul 2>&1" << std::endl;
+        bat << "del /F /Q \"%~f0\" >nul 2>&1" << std::endl;
         bat.close();
 
         // Launch the batch script hidden
@@ -449,7 +450,7 @@ namespace Utils {
         si.wShowWindow = SW_HIDE;
 
         PROCESS_INFORMATION pi = {};
-        std::wstring cmdLine = L"cmd.exe /C \"" + batPath + L"\"";
+        std::wstring cmdLine = L"cmd.exe /S /C \"\"" + batPath + L"\"\""; // /S strips only the outer quotes
         
         if (!CreateProcessW(NULL, &cmdLine[0], NULL, NULL, FALSE,
                             CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
@@ -516,7 +517,7 @@ namespace Utils {
                        (remoteMajor == APP_VERSION_MAJOR && remoteMinor == APP_VERSION_MINOR && remotePatch > APP_VERSION_PATCH)) {
                         
                         // A release without a ZIP has no Windows build (yet), e.g. when the
-                        // Linux package was published first.
+                        // Linux package was published first. Not an error, just no update.
                         info.hasUpdate = !zipDownloadUrl.empty();
                         info.version = tag_name;
                         info.releaseUrl = html_url;
